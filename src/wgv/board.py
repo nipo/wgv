@@ -6,6 +6,7 @@ from pathlib import Path
 
 from wgv.gerber.layers import BoardLayer
 from wgv.gerber.parser import board_bounding_box, identify_layers, load_layer_stack
+from wgv.site.generator import generate_site
 
 
 class Board:
@@ -88,5 +89,15 @@ class Board:
             jobs: Number of parallel workers (default: CPU count).
         """
         assert self._bounds is not None, "Cannot render a board with no geometry"
-        # Will be implemented in Phase 3 (site generator)
-        assert False, "generate() not yet implemented"
+        # TODO: CSV parsing will populate components in Phase 4
+        components = None
+        generate_site(
+            board_name=self.name,
+            generator=self.generator,
+            layers=self._layers,
+            bounds=self._bounds,
+            components=components,
+            output_dir=Path(output_dir),
+            zoom_min=zoom_min,
+            zoom_max=zoom_max,
+        )

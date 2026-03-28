@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WGV — PCB Viewer</title>
+    <link rel="stylesheet" href="assets/leaflet/leaflet.css">
+    <link rel="stylesheet" href="assets/viewer.css">
+</head>
+<body>
+    <div id="map"></div>
+
+    <button id="panel-toggle">✕</button>
+
+    <div id="panel">
+        <div id="board-info"></div>
+
+        <h3>View</h3>
+        <div id="view-toggle">
+            <button id="btn-top" class="active">Top</button>
+            <button id="btn-bottom">Bottom</button>
+        </div>
+
+        <h3>Layers</h3>
+        <div id="layer-list"></div>
+
+        <div id="search-section">
+            <h3>Components</h3>
+            <input type="text" id="search-input" placeholder="Search ref or value...">
+            <div id="search-results"></div>
+        </div>
+    </div>
+
+    <script src="assets/leaflet/leaflet.js"></script>
+    <script src="assets/viewer.js"></script>
+</body>
+</html>
