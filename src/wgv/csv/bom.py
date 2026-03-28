@@ -39,22 +39,26 @@ def parse_bom_csv(path: Path) -> list[BomEntry]:
     if not rows:
         raise ValueError(f"BOM CSV is empty: {path}")
 
-    headers = rows[0]
-    col_map = _detect_columns(headers)
+    # Find the header row: scan rows until we find one with a ref column
+    header_idx = None
+    col_map = {}
+    for i, row in enumerate(rows):
+        col_map = _detect_columns(row)
+        if col_map.get("ref") is not None and col_map.get("value") is not None:
+            header_idx = i
+            break
 
-    ref_col = col_map.get("ref")
-    value_col = col_map.get("value")
+    if header_idx is None:
+        raise ValueError(
+            f"Cannot identify reference/designator + value columns in BOM CSV. "
+            f"Scanned {len(rows)} rows, no matching header found."
+        )
 
-    if ref_col is None:
-        raise ValueError(
-            f"Cannot identify reference/designator column in BOM CSV. "
-            f"Headers found: {headers}"
-        )
-    if value_col is None:
-        raise ValueError(
-            f"Cannot identify value column in BOM CSV. "
-            f"Headers found: {headers}"
-        )
+    headers = rows[header_idx]
+    rows = rows[header_idx:]  # re-base so rows[0] is headers, rows[1:] is data
+
+    ref_col = col_map["ref"]
+    value_col = col_map["value"]
 
     fp_col = col_map.get("footprint")
     mpn_col = col_map.get("mpn")

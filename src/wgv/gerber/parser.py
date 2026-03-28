@@ -64,21 +64,30 @@ def load_layer_stack(path: Path) -> LayerStack:
     Tries gerbonara's auto-detection first. On failure, falls back to
     our own filename-based matching.
     """
+    if path.is_file() and zipfile.is_zipfile(path):
+        return _load_zip(path)
+    elif path.is_dir():
+        return _load_dir(path)
+    else:
+        raise ValueError(f"Path must be a directory or zip file: {path}")
+
+
+def _load_zip(zip_path: Path) -> LayerStack:
+    """Extract zip to clean temp dir (filtering __MACOSX etc.), then load."""
+    tmpdir = TemporaryDirectory(prefix="wgv_")
+    tmp = Path(tmpdir.name)
+    _extract_zip_clean(zip_path, tmp)
+    return _load_dir(tmp, _tmpdir_handle=tmpdir)
+
+
+def _load_dir(directory: Path, *, _tmpdir_handle: TemporaryDirectory | None = None) -> LayerStack:
+    """Load from directory, trying gerbonara auto-detect then our fallback."""
     try:
-        if path.is_file() and zipfile.is_zipfile(path):
-            return LayerStack.open(str(path))
-        elif path.is_dir():
-            return LayerStack.open(str(path))
-        else:
-            raise ValueError(f"Path must be a directory or zip file: {path}")
+        return LayerStack.open(str(directory))
     except ValueError as e:
         logger.warning("Gerbonara auto-detect failed: %s", e)
         logger.info("Falling back to filename-based layer matching")
-
-    if path.is_file() and zipfile.is_zipfile(path):
-        return _load_from_zip_fallback(path)
-    else:
-        return _load_from_dir_fallback(path)
+        return _load_from_dir_fallback(directory)
 
 
 def _load_from_dir_fallback(directory: Path) -> LayerStack:
@@ -125,13 +134,24 @@ def _load_from_dir_fallback(directory: Path) -> LayerStack:
     return stack
 
 
-def _load_from_zip_fallback(zip_path: Path) -> LayerStack:
-    """Extract zip to temp dir and load with fallback."""
-    with TemporaryDirectory(prefix="wgv_") as tmpdir:
-        import zipfile as zf
-        with zf.ZipFile(zip_path) as z:
-            z.extractall(tmpdir)
-        return _load_from_dir_fallback(Path(tmpdir))
+def _extract_zip_clean(zip_path: Path, dest: Path) -> None:
+    """Extract zip to dest, skipping __MACOSX and other OS junk."""
+    with zipfile.ZipFile(zip_path) as z:
+        for info in z.infolist():
+            # Skip macOS resource fork junk
+            if info.filename.startswith("__MACOSX"):
+                continue
+            if info.filename.startswith("._"):
+                continue
+            # Skip directories
+            if info.is_dir():
+                continue
+            # Flatten: extract only the basename (ignore subdirectories in zip)
+            basename = Path(info.filename).name
+            if not basename or basename.startswith("."):
+                continue
+            target = dest / basename
+            target.write_bytes(z.read(info.filename))
 
 
 def _match_filename(name: str) -> str | None:

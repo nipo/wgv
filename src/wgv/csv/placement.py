@@ -48,17 +48,27 @@ def parse_placement_csv(path: Path) -> list[PlacementEntry]:
     if not rows:
         raise ValueError(f"Placement CSV is empty: {path}")
 
-    headers = rows[0]
-    col_map = _detect_columns(headers)
+    # Find the header row (skip preamble lines if any)
+    header_idx = None
+    col_map = {}
+    for i, row in enumerate(rows):
+        col_map = _detect_columns(row)
+        if col_map.get("ref") is not None and col_map.get("x") is not None and col_map.get("y") is not None:
+            header_idx = i
+            break
+
+    if header_idx is None:
+        raise ValueError(
+            f"Cannot identify ref/X/Y columns in placement CSV. "
+            f"Scanned {len(rows)} rows, no matching header found."
+        )
+
+    headers = rows[header_idx]
+    rows = rows[header_idx:]
 
     ref_col = col_map["ref"]
     x_col = col_map["x"]
     y_col = col_map["y"]
-
-    if ref_col is None:
-        raise ValueError(f"Cannot identify ref column. Headers: {headers}")
-    if x_col is None or y_col is None:
-        raise ValueError(f"Cannot identify X/Y columns. Headers: {headers}")
 
     rot_col = col_map.get("rot")
     side_col = col_map.get("side")
