@@ -11,11 +11,13 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 # Known column name patterns per field (case-insensitive, stripped).
-_REF_PATTERNS = {"ref", "reference", "designator", "refdes", "ref des", "references"}
-_VALUE_PATTERNS = {"value", "val", "comment"}
-_FOOTPRINT_PATTERNS = {"package", "footprint", "fp", "package_footprint"}
+_REF_PATTERNS = {"ref", "reference", "designator", "refdes", "ref des", "references",
+                  "part reference"}
+_VALUE_PATTERNS = {"value", "val", "comment", "comp value"}
+_FOOTPRINT_PATTERNS = {"package", "footprint", "fp", "package_footprint", "pcb footprint"}
 _QTY_PATTERNS = {"quantity", "qty", "count"}
-_MPN_PATTERNS = {"mpn", "manufacturer part", "part number", "mfr part"}
+_MPN_PATTERNS = {"mpn", "manufacturer part", "part number", "mfr part",
+                  "mfg1 pn", "mfg1_pn"}
 
 
 @dataclass

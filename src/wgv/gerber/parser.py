@@ -38,6 +38,17 @@ _FILENAME_PATTERNS: list[tuple[str, str]] = [
     (r".*[-_.]B[._]Paste\b", "bottom paste"),
     (r".*[-_.]Edge[._]Cuts\b", "mechanical outline"),
     (r".*[-_.]In(\d+)[._]Cu\b", None),  # inner layers, handled specially
+    # Allegro naming conventions
+    (r"^top\.art$", "top copper"),
+    (r"^bot\.art$", "bottom copper"),
+    (r"^silk_top\.art$", "top silk"),
+    (r"^silk_bot\.art$", "bottom silk"),
+    (r"^solder_top\.art$", "top mask"),
+    (r"^solder_bot\.art$", "bottom mask"),
+    (r"^paste_top\.art$", "top paste"),
+    (r"^paste_bot\.art$", "bottom paste"),
+    (r"^fab_outline\.art$", "mechanical outline"),
+    (r"^art(\d+)\.art$", None),  # inner layers
     # Extension-based (Protel/Altium)
     (r".*\.gtl$", "top copper"),
     (r".*\.gbl$", "bottom copper"),
@@ -55,6 +66,7 @@ _FILENAME_PATTERNS: list[tuple[str, str]] = [
     (r".*[-_.]PTH\.drl$", "drill_pth"),
     (r".*[-_.]NPTH\.drl$", "drill_npth"),
     (r".*\.xln$", "drill"),
+    (r".*\.rou$", "drill"),  # Allegro routed slots
 ]
 
 
@@ -84,7 +96,7 @@ def _load_dir(directory: Path, *, _tmpdir_handle: TemporaryDirectory | None = No
     """Load from directory, trying gerbonara auto-detect then our fallback."""
     try:
         return LayerStack.open(str(directory))
-    except ValueError as e:
+    except (ValueError, SystemError) as e:
         logger.warning("Gerbonara auto-detect failed: %s", e)
         logger.info("Falling back to filename-based layer matching")
         return _load_from_dir_fallback(directory)
@@ -215,22 +227,61 @@ def identify_layers(stack: LayerStack) -> list[BoardLayer]:
 def board_bounding_box(
     layers: list[BoardLayer],
 ) -> tuple[tuple[float, float], tuple[float, float]] | None:
-    """Compute the overall bounding box across all layers.
+    """Compute the board bounding box.
+
+    Prefers the Edge.Cuts/outline layer bbox (defines the physical board).
+    Falls back to the union of all layers, excluding outliers that are
+    more than 3x the median layer size (likely unit misparse or fab notes
+    outside the board).
 
     Returns ((min_x, min_y), (max_x, max_y)) in mm, or None if no layers
     have geometry.
     """
+    # Try Edge.Cuts / outline layer first — most authoritative
+    for bl in layers:
+        if bl.layer_type == LayerType.EDGE_CUTS:
+            bbox = bl.source_file.bounding_box(unit=MM)
+            if bbox is not None:
+                (min_x, min_y), (max_x, max_y) = bbox
+                if max_x - min_x > 1 and max_y - min_y > 1:
+                    logger.info(
+                        "Using Edge.Cuts bbox: %.1f x %.1f mm",
+                        max_x - min_x, max_y - min_y,
+                    )
+                    return bbox
+
+    # Fallback: union of all layers with outlier filtering
+    layer_bboxes: list[tuple[BoardLayer, tuple[tuple[float, float], tuple[float, float]]]] = []
+    for bl in layers:
+        bbox = bl.source_file.bounding_box(unit=MM)
+        if bbox is None:
+            continue
+        layer_bboxes.append((bl, bbox))
+
+    if not layer_bboxes:
+        return None
+
+    # Compute median layer size to detect outliers
+    sizes = sorted(
+        max(x2 - x1, y2 - y1)
+        for _, ((x1, y1), (x2, y2)) in layer_bboxes
+    )
+    median_size = sizes[len(sizes) // 2]
+
     overall_min_x = float("inf")
     overall_min_y = float("inf")
     overall_max_x = float("-inf")
     overall_max_y = float("-inf")
     found_any = False
 
-    for bl in layers:
-        bbox = bl.source_file.bounding_box(unit=MM)
-        if bbox is None:
+    for bl, ((min_x, min_y), (max_x, max_y)) in layer_bboxes:
+        layer_size = max(max_x - min_x, max_y - min_y)
+        if median_size > 0 and layer_size > median_size * 3:
+            logger.warning(
+                "Skipping layer %s from bbox: size %.0fmm vs median %.0fmm",
+                bl.display_name, layer_size, median_size,
+            )
             continue
-        (min_x, min_y), (max_x, max_y) = bbox
         overall_min_x = min(overall_min_x, min_x)
         overall_min_y = min(overall_min_y, min_y)
         overall_max_x = max(overall_max_x, max_x)

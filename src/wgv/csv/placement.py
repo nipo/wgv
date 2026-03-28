@@ -11,17 +11,17 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 # Known column name patterns (case-insensitive, normalized)
-_REF_PATTERNS = {"ref", "reference", "designator", "refdes", "ref des"}
-_X_PATTERNS = {"x", "posx", "pos x", "mid x", "center x", "location x"}
-_Y_PATTERNS = {"y", "posy", "pos y", "mid y", "center y", "location y"}
-_ROT_PATTERNS = {"rot", "rotation", "angle", "orient"}
-_SIDE_PATTERNS = {"side", "layer", "tb", "board side"}
-_VALUE_PATTERNS = {"value", "val", "comment"}
-_FP_PATTERNS = {"package", "footprint", "fp", "package_footprint"}
+_REF_PATTERNS = {"ref", "reference", "designator", "refdes", "ref des", "refdes"}
+_X_PATTERNS = {"x", "posx", "pos x", "mid x", "center x", "location x", "sym x"}
+_Y_PATTERNS = {"y", "posy", "pos y", "mid y", "center y", "location y", "sym y"}
+_ROT_PATTERNS = {"rot", "rotation", "angle", "orient", "sym rotate"}
+_SIDE_PATTERNS = {"side", "layer", "tb", "board side", "sym mirror"}
+_VALUE_PATTERNS = {"value", "val", "comment", "comp value"}
+_FP_PATTERNS = {"package", "footprint", "fp", "package_footprint", "sym name"}
 
 # Side value normalization
-_SIDE_TOP = {"top", "t", "f", "front", "f.cu", "toplayer", "top layer"}
-_SIDE_BOTTOM = {"bottom", "b", "bot", "back", "b.cu", "bottomlayer", "bottom layer", "bot layer"}
+_SIDE_TOP = {"top", "t", "f", "front", "f.cu", "toplayer", "top layer", "no"}
+_SIDE_BOTTOM = {"bottom", "b", "bot", "back", "b.cu", "bottomlayer", "bottom layer", "bot layer", "yes"}
 
 
 @dataclass

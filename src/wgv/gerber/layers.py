@@ -38,6 +38,14 @@ class LayerType(Enum):
     IN4_CU = ("inner_04", "copper")
     IN5_CU = ("inner_05", "copper")
     IN6_CU = ("inner_06", "copper")
+    IN7_CU = ("inner_07", "copper")
+    IN8_CU = ("inner_08", "copper")
+    IN9_CU = ("inner_09", "copper")
+    IN10_CU = ("inner_10", "copper")
+    IN11_CU = ("inner_11", "copper")
+    IN12_CU = ("inner_12", "copper")
+    IN13_CU = ("inner_13", "copper")
+    IN14_CU = ("inner_14", "copper")
 
 
 # Which side of the board each layer belongs to
@@ -59,6 +67,14 @@ LAYER_SIDE: dict[LayerType, Side] = {
     LayerType.IN4_CU: Side.BOTH,
     LayerType.IN5_CU: Side.BOTH,
     LayerType.IN6_CU: Side.BOTH,
+    LayerType.IN7_CU: Side.BOTH,
+    LayerType.IN8_CU: Side.BOTH,
+    LayerType.IN9_CU: Side.BOTH,
+    LayerType.IN10_CU: Side.BOTH,
+    LayerType.IN11_CU: Side.BOTH,
+    LayerType.IN12_CU: Side.BOTH,
+    LayerType.IN13_CU: Side.BOTH,
+    LayerType.IN14_CU: Side.BOTH,
 }
 
 # Display names for the UI
@@ -80,6 +96,14 @@ LAYER_DISPLAY_NAME: dict[LayerType, str] = {
     LayerType.IN4_CU: "Inner 4 Copper",
     LayerType.IN5_CU: "Inner 5 Copper",
     LayerType.IN6_CU: "Inner 6 Copper",
+    LayerType.IN7_CU: "Inner 7 Copper",
+    LayerType.IN8_CU: "Inner 8 Copper",
+    LayerType.IN9_CU: "Inner 9 Copper",
+    LayerType.IN10_CU: "Inner 10 Copper",
+    LayerType.IN11_CU: "Inner 11 Copper",
+    LayerType.IN12_CU: "Inner 12 Copper",
+    LayerType.IN13_CU: "Inner 13 Copper",
+    LayerType.IN14_CU: "Inner 14 Copper",
 }
 
 # Default RGBA colors for rendering (0-255 per channel)
@@ -101,6 +125,14 @@ LAYER_COLOR: dict[LayerType, tuple[int, int, int, int]] = {
     LayerType.IN4_CU: (200, 200, 30, 180),
     LayerType.IN5_CU: (30, 200, 200, 180),
     LayerType.IN6_CU: (200, 30, 200, 180),
+    LayerType.IN7_CU: (150, 100, 50, 180),
+    LayerType.IN8_CU: (50, 150, 100, 180),
+    LayerType.IN9_CU: (100, 50, 150, 180),
+    LayerType.IN10_CU: (200, 150, 50, 180),
+    LayerType.IN11_CU: (50, 200, 150, 180),
+    LayerType.IN12_CU: (150, 50, 200, 180),
+    LayerType.IN13_CU: (200, 100, 100, 180),
+    LayerType.IN14_CU: (100, 200, 100, 180),
 }
 
 # Z-order for compositing (lower = drawn first / further back)
@@ -109,12 +141,20 @@ LAYER_Z_ORDER: dict[LayerType, int] = {
     LayerType.B_CU: 1,
     LayerType.B_MASK: 2,
     LayerType.B_SILK: 3,
-    LayerType.IN6_CU: 10,
-    LayerType.IN5_CU: 11,
-    LayerType.IN4_CU: 12,
-    LayerType.IN3_CU: 13,
-    LayerType.IN2_CU: 14,
-    LayerType.IN1_CU: 15,
+    LayerType.IN14_CU: 4,
+    LayerType.IN13_CU: 5,
+    LayerType.IN12_CU: 6,
+    LayerType.IN11_CU: 7,
+    LayerType.IN10_CU: 8,
+    LayerType.IN9_CU: 9,
+    LayerType.IN8_CU: 10,
+    LayerType.IN7_CU: 11,
+    LayerType.IN6_CU: 12,
+    LayerType.IN5_CU: 13,
+    LayerType.IN4_CU: 14,
+    LayerType.IN3_CU: 15,
+    LayerType.IN2_CU: 16,
+    LayerType.IN1_CU: 17,
     LayerType.DRILL_NPTH: 20,
     LayerType.DRILL_PTH: 21,
     LayerType.F_PASTE: 30,
