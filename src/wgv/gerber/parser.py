@@ -9,6 +9,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from gerbonara import LayerStack
+from gerbonara.excellon import ExcellonFile
+from gerbonara.rs274x import GerberFile
 from gerbonara.utils import MM
 
 from wgv.gerber.layers import BoardLayer, LayerType
@@ -16,23 +18,144 @@ from wgv.gerber.layers import BoardLayer, LayerType
 logger = logging.getLogger(__name__)
 
 # Mapping from gerbonara (side, use) keys to our LayerType enum.
-# Built from LayerType values that are tuples.
 _GERBONARA_KEY_TO_LAYER: dict[tuple[str, str], LayerType] = {
     lt.value: lt for lt in LayerType if isinstance(lt.value, tuple)
 }
+
+# Filename-based layer detection patterns (case-insensitive).
+# Order matters: first match wins.
+_FILENAME_PATTERNS: list[tuple[str, str]] = [
+    # KiCad patterns
+    (r".*[-_.]F[._]Cu\b", "top copper"),
+    (r".*[-_.]B[._]Cu\b", "bottom copper"),
+    (r".*[-_.]F[._]SilkS\b", "top silk"),
+    (r".*[-_.]B[._]SilkS\b", "bottom silk"),
+    (r".*[-_.]F[._]Silk\b", "top silk"),
+    (r".*[-_.]B[._]Silk\b", "bottom silk"),
+    (r".*[-_.]F[._]Mask\b", "top mask"),
+    (r".*[-_.]B[._]Mask\b", "bottom mask"),
+    (r".*[-_.]F[._]Paste\b", "top paste"),
+    (r".*[-_.]B[._]Paste\b", "bottom paste"),
+    (r".*[-_.]Edge[._]Cuts\b", "mechanical outline"),
+    (r".*[-_.]In(\d+)[._]Cu\b", None),  # inner layers, handled specially
+    # Extension-based (Protel/Altium)
+    (r".*\.gtl$", "top copper"),
+    (r".*\.gbl$", "bottom copper"),
+    (r".*\.gto$", "top silk"),
+    (r".*\.gbo$", "bottom silk"),
+    (r".*\.gts$", "top mask"),
+    (r".*\.gbs$", "bottom mask"),
+    (r".*\.gtp$", "top paste"),
+    (r".*\.gbp$", "bottom paste"),
+    (r".*\.gm[l1]$", "mechanical outline"),
+    (r".*\.gko$", "mechanical outline"),
+    (r".*\.g(\d+)l?$", None),  # inner layers
+    # Drill files
+    (r".*\.drl$", "drill"),
+    (r".*[-_.]PTH\.drl$", "drill_pth"),
+    (r".*[-_.]NPTH\.drl$", "drill_npth"),
+    (r".*\.xln$", "drill"),
+]
 
 
 def load_layer_stack(path: Path) -> LayerStack:
     """Load gerber files from a directory or zip file.
 
-    Returns a gerbonara LayerStack with auto-identified layers.
+    Tries gerbonara's auto-detection first. On failure, falls back to
+    our own filename-based matching.
     """
+    try:
+        if path.is_file() and zipfile.is_zipfile(path):
+            return LayerStack.open(str(path))
+        elif path.is_dir():
+            return LayerStack.open(str(path))
+        else:
+            raise ValueError(f"Path must be a directory or zip file: {path}")
+    except ValueError as e:
+        logger.warning("Gerbonara auto-detect failed: %s", e)
+        logger.info("Falling back to filename-based layer matching")
+
     if path.is_file() and zipfile.is_zipfile(path):
-        return LayerStack.open(str(path))
-    elif path.is_dir():
-        return LayerStack.open(str(path))
+        return _load_from_zip_fallback(path)
     else:
-        raise ValueError(f"Path must be a directory or zip file: {path}")
+        return _load_from_dir_fallback(path)
+
+
+def _load_from_dir_fallback(directory: Path) -> LayerStack:
+    """Build a LayerStack by matching filenames to layer types."""
+    stack = LayerStack()
+
+    gerber_exts = {".gbr", ".ger", ".gtl", ".gbl", ".gto", ".gbo", ".gts", ".gbs",
+                   ".gtp", ".gbp", ".gm1", ".gml", ".gko", ".pho", ".art"}
+    drill_exts = {".drl", ".xln", ".exc", ".ncd"}
+
+    for f in sorted(directory.iterdir()):
+        if not f.is_file():
+            continue
+
+        ext = f.suffix.lower()
+        name = f.name
+
+        layer_key = _match_filename(name)
+        if layer_key is None:
+            if ext in gerber_exts or ext in drill_exts:
+                logger.warning("Could not identify layer for: %s", name)
+            continue
+
+        try:
+            if layer_key.startswith("drill"):
+                ef = ExcellonFile.open(str(f))
+                if layer_key == "drill_pth":
+                    stack.drill_pth = ef
+                elif layer_key == "drill_npth":
+                    stack.drill_npth = ef
+                else:
+                    # Generic drill — assign to PTH by default
+                    if stack.drill_pth is None:
+                        stack.drill_pth = ef
+                    else:
+                        stack.drill_npth = ef
+            else:
+                gf = GerberFile.open(str(f))
+                stack[layer_key] = gf
+                logger.info("Loaded %s as %s", name, layer_key)
+        except Exception:
+            logger.warning("Failed to parse %s, skipping", name, exc_info=True)
+
+    return stack
+
+
+def _load_from_zip_fallback(zip_path: Path) -> LayerStack:
+    """Extract zip to temp dir and load with fallback."""
+    with TemporaryDirectory(prefix="wgv_") as tmpdir:
+        import zipfile as zf
+        with zf.ZipFile(zip_path) as z:
+            z.extractall(tmpdir)
+        return _load_from_dir_fallback(Path(tmpdir))
+
+
+def _match_filename(name: str) -> str | None:
+    """Match a filename to a gerbonara layer key string (e.g. 'top copper').
+
+    Returns None if no match.
+    """
+    name_lower = name.lower()
+    for pattern, layer_key in _FILENAME_PATTERNS:
+        m = re.match(pattern, name_lower)
+        if not m:
+            continue
+
+        if layer_key is not None:
+            return layer_key
+
+        # Inner layer — extract number
+        try:
+            num = int(m.group(1))
+            return f"inner_{num:02d} copper"
+        except (IndexError, ValueError):
+            continue
+
+    return None
 
 
 def identify_layers(stack: LayerStack) -> list[BoardLayer]:
@@ -42,8 +165,11 @@ def identify_layers(stack: LayerStack) -> list[BoardLayer]:
     """
     layers: list[BoardLayer] = []
 
-    # Graphic layers (copper, silk, mask, paste, outline)
     for (side, use), gerber_file in stack.graphic_layers.items():
+        # Skip empty layers (LayerStack pre-populates standard layers)
+        if not list(gerber_file.objects):
+            continue
+
         key = (side, use)
         layer_type = _GERBONARA_KEY_TO_LAYER.get(key)
         if layer_type is None:
@@ -57,10 +183,9 @@ def identify_layers(stack: LayerStack) -> list[BoardLayer]:
 
         layers.append(BoardLayer(layer_type=layer_type, source_file=gerber_file))
 
-    # Drill files
-    if stack.drill_pth is not None:
+    if stack.drill_pth is not None and list(stack.drill_pth.objects):
         layers.append(BoardLayer(layer_type=LayerType.DRILL_PTH, source_file=stack.drill_pth))
-    if stack.drill_npth is not None:
+    if stack.drill_npth is not None and list(stack.drill_npth.objects):
         layers.append(BoardLayer(layer_type=LayerType.DRILL_NPTH, source_file=stack.drill_npth))
 
     layers.sort(key=lambda bl: bl.z_order)

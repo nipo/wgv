@@ -110,8 +110,9 @@ def _copy_static_assets(output_dir: Path) -> None:
     leaflet_dst = assets_dir / "leaflet"
     leaflet_dst.mkdir(parents=True, exist_ok=True)
     leaflet_src = static_src / "leaflet"
-    for f in resources.as_file(leaflet_src).iterdir():
-        shutil.copy2(f, leaflet_dst / f.name)
+    with resources.as_file(leaflet_src) as leaflet_path:
+        for f in leaflet_path.iterdir():
+            shutil.copy2(f, leaflet_dst / f.name)
 
     # Copy viewer JS and CSS
     for filename in ("viewer.js", "viewer.css"):
