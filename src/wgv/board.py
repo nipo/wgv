@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from wgv.csv.bom import BomEntry, parse_bom_csv
@@ -10,6 +11,8 @@ from wgv.csv.placement import PlacementEntry, parse_placement_csv
 from wgv.gerber.layers import BoardLayer
 from wgv.gerber.parser import board_bounding_box, identify_layers, load_layer_stack
 from wgv.site.generator import generate_site
+
+logger = logging.getLogger(__name__)
 
 
 class Board:
@@ -88,6 +91,49 @@ class Board:
         """Merged BOM + placement component list."""
         return merge_bom_placement(self._bom, self._placement)
 
+    def _placement_to_gerber_offset(self) -> tuple[float, float]:
+        """Compute the (dx, dy) offset to convert placement coords to gerber coords.
+
+        KiCad (and some other EDA tools) can use a different origin for
+        placement/drill files vs gerber files. We detect this by aligning the
+        center of the placement bounding box with the center of the gerber
+        bounding box.
+
+        Returns (offset_x, offset_y) such that:
+            gerber_x = placement_x + offset_x
+            gerber_y = placement_y + offset_y
+        """
+        if not self._placement or self._bounds is None:
+            return (0.0, 0.0)
+
+        placed = [p for p in self._placement]
+        if not placed:
+            return (0.0, 0.0)
+
+        # Placement bounding box center
+        px_min = min(p.x for p in placed)
+        px_max = max(p.x for p in placed)
+        py_min = min(p.y for p in placed)
+        py_max = max(p.y for p in placed)
+        place_cx = (px_min + px_max) / 2
+        place_cy = (py_min + py_max) / 2
+
+        # Gerber bounding box center
+        (gx_min, gy_min), (gx_max, gy_max) = self._bounds
+        gerber_cx = (gx_min + gx_max) / 2
+        gerber_cy = (gy_min + gy_max) / 2
+
+        offset_x = gerber_cx - place_cx
+        offset_y = gerber_cy - place_cy
+
+        if abs(offset_x) > 0.5 or abs(offset_y) > 0.5:
+            logger.info(
+                "Detected placement-to-gerber offset: dx=%.2f dy=%.2f mm",
+                offset_x, offset_y,
+            )
+
+        return (offset_x, offset_y)
+
     def generate(
         self,
         output_dir: Path,
@@ -107,6 +153,7 @@ class Board:
         assert self._bounds is not None, "Cannot render a board with no geometry"
 
         components = self.components if (self._bom or self._placement) else None
+        placement_offset = self._placement_to_gerber_offset()
 
         generate_site(
             board_name=self.name,
@@ -114,6 +161,7 @@ class Board:
             layers=self._layers,
             bounds=self._bounds,
             components=components,
+            placement_offset=placement_offset,
             output_dir=Path(output_dir),
             zoom_min=zoom_min,
             zoom_max=zoom_max,

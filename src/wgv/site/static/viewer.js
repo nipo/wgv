@@ -42,8 +42,8 @@
 
     let flipped = false;
 
-    // Custom GridLayer that wraps tile images in a div so we can CSS-flip
-    // the image independently of Leaflet's positioning transform.
+    // Custom TileLayer: wraps tile images in a div for CSS flip,
+    // and remaps tile X index when flipped for correct mirroring.
     const FlippableLayer = L.TileLayer.extend({
         createTile: function(coords, done) {
             const wrapper = document.createElement("div");
@@ -57,12 +57,23 @@
             img.alt = "";
             img.setAttribute("role", "presentation");
 
+            // When flipped, fetch the horizontally mirrored tile
+            const url = this._getFlippedUrl(coords);
+
             img.onload = function() { done(null, wrapper); };
             img.onerror = function() { done(null, wrapper); };
-            img.src = this.getTileUrl(coords);
+            img.src = url;
 
             wrapper.appendChild(img);
             return wrapper;
+        },
+        _getFlippedUrl: function(coords) {
+            if (flipped) {
+                const maxTile = Math.pow(2, coords.z) - 1;
+                const flippedCoords = {x: maxTile - coords.x, y: coords.y, z: coords.z};
+                return L.TileLayer.prototype.getTileUrl.call(this, flippedCoords);
+            }
+            return this.getTileUrl(coords);
         }
     });
 

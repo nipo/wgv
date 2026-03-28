@@ -23,6 +23,7 @@ def generate_site(
     output_dir: Path,
     zoom_min: int = 0,
     zoom_max: int = 6,
+    placement_offset: tuple[float, float] = (0.0, 0.0),
 ) -> None:
     """Generate the complete static viewer site.
 
@@ -35,6 +36,7 @@ def generate_site(
         output_dir: Directory to write the static site to.
         zoom_min: Minimum tile zoom level.
         zoom_max: Maximum tile zoom level (inclusive).
+        placement_offset: (dx, dy) to convert placement coords to gerber coords.
     """
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -87,14 +89,19 @@ def generate_site(
     data_dir.mkdir(parents=True, exist_ok=True)
     (data_dir / "board.json").write_text(json.dumps(board_data, indent=2))
 
-    # 4. Generate components.json (transform coords to tile space)
+    # 4. Generate components.json (transform placement coords to tile space)
+    # Placement coords may use a different origin than gerber coords.
+    off_x, off_y = placement_offset
     if components:
         transformed = []
         for comp in components:
             tc = dict(comp)
             if "x" in tc and "y" in tc:
-                tc["x"] = tc["x"] - extents.origin_x
-                tc["y"] = extents.origin_y_top - tc["y"]  # flip Y
+                # Convert placement coords to gerber coords, then to tile space
+                gerber_x = tc["x"] + off_x
+                gerber_y = tc["y"] + off_y
+                tc["x"] = gerber_x - extents.origin_x
+                tc["y"] = extents.origin_y_top - gerber_y  # flip Y
             transformed.append(tc)
         (data_dir / "components.json").write_text(json.dumps(transformed, indent=2))
     else:
