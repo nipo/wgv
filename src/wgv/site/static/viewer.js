@@ -248,6 +248,16 @@
     });
 
     function focusComponent(ref) {
+        // Switch to the component's side if needed
+        const comp = components.find(c => c.ref === ref);
+        if (comp) {
+            const compSide = comp.side || "top";
+            const neededView = compSide === "bottom" ? "bottom" : "top";
+            if (currentView !== neededView) {
+                setView(neededView);
+            }
+        }
+
         const entry = componentMarkers[ref];
         if (!entry) return;
 
