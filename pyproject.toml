@@ -1,0 +1,29 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "wgv"
+version = "0.1.0"
+description = "Web Gerber Viewer — generate static PCB viewer sites from Gerber files"
+requires-python = ">=3.13"
+dependencies = [
+    "gerbonara>=1.6",
+    "pycairo>=1.27",
+    "click>=8.0",
+    "Pillow>=11.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+wgv = "wgv.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/wgv"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
