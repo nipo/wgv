@@ -64,7 +64,7 @@ def generate_site(
         "board_name": board_name,
         "generator": generator,
         "board_x": min_x - extents.origin_x,
-        "board_y": min_y - extents.origin_y,
+        "board_y": extents.origin_y_top - max_y,  # Y flipped: tile Y=0 is gerber Y max
         "board_w": max_x - min_x,
         "board_h": max_y - min_y,
         "world_size": extents.world_size_mm,
@@ -94,7 +94,7 @@ def generate_site(
             tc = dict(comp)
             if "x" in tc and "y" in tc:
                 tc["x"] = tc["x"] - extents.origin_x
-                tc["y"] = tc["y"] - extents.origin_y
+                tc["y"] = extents.origin_y_top - tc["y"]  # flip Y
             transformed.append(tc)
         (data_dir / "components.json").write_text(json.dumps(transformed, indent=2))
     else:

@@ -35,9 +35,11 @@ class TileExtents:
     at zoom 0 in one tile.
     """
 
-    # Board bounds in mm (with padding)
-    origin_x: float  # left edge in mm
-    origin_y: float  # top edge in mm (y increases downward in tile space)
+    # Tile coordinate system: X increases right, Y increases downward.
+    # Gerber coordinate system: X increases right, Y increases upward.
+    # The Y axis is flipped between the two.
+    origin_x: float  # left edge in gerber mm (min X)
+    origin_y_top: float  # gerber Y corresponding to tile row 0 (max Y in gerber)
     world_size_mm: float  # side of the square world in mm
 
     @classmethod
@@ -63,9 +65,10 @@ class TileExtents:
         cx = (min_x + max_x) / 2
         cy = (min_y + max_y) / 2
         origin_x = cx - world / 2
-        origin_y = cy - world / 2
+        # origin_y_top = top of tile space = max gerber Y (+ padding)
+        origin_y_top = cy + world / 2
 
-        return cls(origin_x=origin_x, origin_y=origin_y, world_size_mm=world)
+        return cls(origin_x=origin_x, origin_y_top=origin_y_top, world_size_mm=world)
 
     def mm_per_pixel(self, zoom: int) -> float:
         """Physical size of one pixel at given zoom level."""
@@ -75,16 +78,19 @@ class TileExtents:
     def tile_bounds_mm(
         self, z: int, tx: int, ty: int
     ) -> tuple[float, float, float, float]:
-        """Return (left, top, right, bottom) in mm for tile (z, tx, ty).
+        """Return (left, gerber_y_max, right, gerber_y_min) for tile (z, tx, ty).
 
-        Coordinate system: x increases right, y increases downward
-        (matching Cairo's default and Leaflet's TMS=false).
+        Returns gerber coordinates. tile_y_top has the larger gerber Y
+        (since tile Y=0 is at the top = max gerber Y).
         """
         tiles_per_side = 2**z
         tile_mm = self.world_size_mm / tiles_per_side
         left = self.origin_x + tx * tile_mm
-        top = self.origin_y + ty * tile_mm
-        return left, top, left + tile_mm, top + tile_mm
+        # Tile row ty=0 starts at origin_y_top (max gerber Y)
+        # and goes downward (decreasing gerber Y)
+        gerber_y_max = self.origin_y_top - ty * tile_mm
+        gerber_y_min = gerber_y_max - tile_mm
+        return left, gerber_y_min, left + tile_mm, gerber_y_max
 
     def leaflet_bounds(self) -> list[list[float]]:
         """Return [[south, west], [north, east]] for Leaflet CRS.Simple.
@@ -169,25 +175,26 @@ def _render_zoom_level(
 
     for ty in range(tiles_per_side):
         for tx in range(tiles_per_side):
-            tile_left, tile_top, tile_right, tile_bottom = extents.tile_bounds_mm(
+            # Returns gerber coords: (left, y_min, right, y_max)
+            tile_left, tile_y_min, tile_right, tile_y_max = extents.tile_bounds_mm(
                 z, tx, ty
             )
 
-            # Cull: find primitives that intersect this tile
+            # Cull: find primitives that intersect this tile (in gerber coords)
             visible_indices = _cull_primitives(
-                prim_bboxes, tile_left, tile_top, tile_right, tile_bottom
+                prim_bboxes, tile_left, tile_y_min, tile_right, tile_y_max
             )
             if not visible_indices:
                 continue
 
-            # Render the tile
+            # Render the tile (pass gerber y_min as bottom, y_max as top)
             png_data = _render_single_tile(
                 [primitives[i] for i in visible_indices],
                 color,
                 tile_left,
-                tile_top,
+                tile_y_min,
                 tile_right,
-                tile_bottom,
+                tile_y_max,
             )
             if png_data is None:
                 continue
@@ -204,22 +211,24 @@ def _render_zoom_level(
 def _cull_primitives(
     bboxes: list,
     tile_left: float,
-    tile_top: float,
+    tile_y_min: float,
     tile_right: float,
-    tile_bottom: float,
+    tile_y_max: float,
 ) -> list[int]:
-    """Return indices of primitives whose bounding boxes intersect the tile."""
+    """Return indices of primitives whose bounding boxes intersect the tile.
+
+    All coordinates are in gerber space (Y increases upward).
+    """
     result = []
     for i, bbox in enumerate(bboxes):
         if bbox is None:
-            # No bbox — include it to be safe
             result.append(i)
             continue
         (px_min, py_min), (px_max, py_max) = bbox
-        # Check for intersection (AABB test)
+        # AABB intersection test in gerber coords
         if px_max < tile_left or px_min > tile_right:
             continue
-        if py_max < tile_top or py_min > tile_bottom:
+        if py_max < tile_y_min or py_min > tile_y_max:
             continue
         result.append(i)
     return result
@@ -229,11 +238,17 @@ def _render_single_tile(
     primitives: list,
     color: CairoColor,
     tile_left: float,
-    tile_top: float,
-    tile_right: float,
     tile_bottom: float,
+    tile_right: float,
+    tile_top: float,
 ) -> bytes | None:
     """Render primitives to a single TILE_SIZE x TILE_SIZE transparent PNG.
+
+    Tile bounds are in gerber coordinates:
+    - tile_left/tile_right: gerber X range
+    - tile_bottom/tile_top: gerber Y range (bottom < top, Y increases upward)
+
+    Cairo pixel (0,0) is top-left, so we flip Y: gerber Y_top -> pixel Y=0.
 
     Returns PNG bytes, or None if the tile is empty after rendering.
     """
@@ -243,9 +258,10 @@ def _render_single_tile(
     surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, TILE_SIZE, TILE_SIZE)
     ctx = cairo.Context(surface)
 
-    # Set up coordinate transform: mm -> pixels
-    # Translate so that (tile_left, tile_top) maps to pixel (0, 0)
-    ctx.scale(scale, scale)
+    # Set up coordinate transform: gerber mm -> Cairo pixels
+    # X: pixel_x = (gerber_x - tile_left) * scale
+    # Y: pixel_y = (tile_top - gerber_y) * scale  (flip Y)
+    ctx.scale(scale, -scale)
     ctx.translate(-tile_left, -tile_top)
 
     # Draw all primitives

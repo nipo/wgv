@@ -179,21 +179,6 @@ html, body {
     border-top-color: #555;
 }
 
-/* --- Flip transform --- */
-#map.flipped .leaflet-tile-pane {
-    transform: scaleX(-1);
-}
-#map.flipped .leaflet-marker-pane {
-    transform: scaleX(-1);
-}
-#map.flipped .leaflet-overlay-pane {
-    transform: scaleX(-1);
-}
-/* Counter-transform text elements so they remain readable */
-#map.flipped .leaflet-popup-content-wrapper,
-#map.flipped .leaflet-tooltip {
-    transform: scaleX(-1);
-}
 
 /* --- Panel toggle --- */
 #panel-toggle {

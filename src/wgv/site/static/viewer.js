@@ -26,31 +26,47 @@
     const map = L.map("map", {
         crs: YDownCRS,
         minZoom: boardData.zoom_min,
-        maxZoom: boardData.zoom_max + 2,  // allow upscaling beyond native
+        maxZoom: boardData.zoom_max + 2,
         maxBounds: bounds.pad(0.1),
         zoomSnap: 0.5,
         zoomDelta: 0.5,
         attributionControl: false,
     });
 
-    // Fit the board area (may not fill the whole world square)
+    // Fit the board area
     const boardBounds = L.latLngBounds(
         L.latLng(boardData.board_y, boardData.board_x),
         L.latLng(boardData.board_y + boardData.board_h, boardData.board_x + boardData.board_w)
     );
     map.fitBounds(boardBounds, { padding: [20, 20] });
 
+    // --- Flippable tile layer: mirrors tile X index when flipped ---
+    let flipped = false;
+
+    const FlippableTileLayer = L.TileLayer.extend({
+        getTileUrl: function(coords) {
+            if (flipped) {
+                const max = Math.pow(2, coords.z) - 1;
+                coords = L.point(max - coords.x, coords.y);
+                coords.z = arguments[0].z;
+            }
+            return L.TileLayer.prototype.getTileUrl.call(this, coords);
+        }
+    });
+
     // --- Tile layers (one per gerber layer) ---
     const tileLayers = {};
     for (const layer of boardData.layers) {
-        tileLayers[layer.id] = L.tileLayer("tiles/" + layer.id + "/{z}/{x}/{y}.png", {
-            tileSize: 256,
-            bounds: bounds,
-            maxNativeZoom: boardData.zoom_max,
-            minNativeZoom: boardData.zoom_min,
-            opacity: 1.0,
-            errorTileUrl: "",
-        });
+        tileLayers[layer.id] = new FlippableTileLayer(
+            "tiles/" + layer.id + "/{z}/{x}/{y}.png", {
+                tileSize: 256,
+                bounds: bounds,
+                maxNativeZoom: boardData.zoom_max,
+                minNativeZoom: boardData.zoom_min,
+                opacity: 1.0,
+                errorTileUrl: "",
+            }
+        );
     }
 
     // --- Layer control panel ---
@@ -96,18 +112,12 @@
     let currentView = "top";
     const btnTop = document.getElementById("btn-top");
     const btnBottom = document.getElementById("btn-bottom");
-    const mapEl = document.getElementById("map");
 
     function setView(view) {
         currentView = view;
+        flipped = (view === "bottom");
         btnTop.classList.toggle("active", view === "top");
         btnBottom.classList.toggle("active", view === "bottom");
-
-        if (view === "bottom") {
-            mapEl.classList.add("flipped");
-        } else {
-            mapEl.classList.remove("flipped");
-        }
 
         // Update layer checkboxes to default visibility for the view
         for (const layer of boardData.layers) {
@@ -123,7 +133,14 @@
             }
         }
 
-        // Update component markers for correct side
+        // Force tile layers to reload with new URL mapping
+        for (const id in tileLayers) {
+            if (map.hasLayer(tileLayers[id])) {
+                tileLayers[id].redraw();
+            }
+        }
+
+        // Update component markers for flipped view
         updateComponentMarkers();
     }
 
@@ -133,11 +150,21 @@
     // --- Component overlay ---
     const componentLayer = L.layerGroup().addTo(map);
     const componentMarkers = {};
+    // Board center X in tile space for mirroring
+    const boardCenterX = boardData.board_x + boardData.board_w / 2;
 
     function updateComponentMarkers() {
         componentLayer.clearLayers();
+        Object.keys(componentMarkers).forEach(k => delete componentMarkers[k]);
+
         for (const comp of components) {
-            const latlng = L.latLng(comp.y, comp.x);
+            if (!("x" in comp)) continue;
+            let cx = comp.x;
+            if (flipped) {
+                // Mirror X around board center
+                cx = 2 * boardCenterX - cx;
+            }
+            const latlng = L.latLng(comp.y, cx);
             const marker = L.circleMarker(latlng, {
                 radius: 4,
                 color: "#ffcc00",
@@ -193,18 +220,13 @@
         const entry = componentMarkers[ref];
         if (!entry) return;
 
-        // Clear previous highlight
         if (highlightedMarker) {
             map.removeLayer(highlightedMarker);
         }
 
-        // Zoom to component
         map.setView(entry.latlng, boardData.zoom_max, { animate: true });
-
-        // Open popup
         entry.marker.openPopup();
 
-        // Add highlight ring
         highlightedMarker = L.circleMarker(entry.latlng, {
             radius: 12,
             color: "#ff4444",
@@ -212,12 +234,10 @@
             weight: 3,
         }).addTo(map);
 
-        // Clear search
         searchInput.value = "";
         searchResults.innerHTML = "";
     }
 
-    // Close highlight on map click
     map.on("click", function() {
         if (highlightedMarker) {
             map.removeLayer(highlightedMarker);
