@@ -87,9 +87,16 @@ def generate_site(
     data_dir.mkdir(parents=True, exist_ok=True)
     (data_dir / "board.json").write_text(json.dumps(board_data, indent=2))
 
-    # 4. Generate components.json
+    # 4. Generate components.json (transform coords to tile space)
     if components:
-        (data_dir / "components.json").write_text(json.dumps(components, indent=2))
+        transformed = []
+        for comp in components:
+            tc = dict(comp)
+            if "x" in tc and "y" in tc:
+                tc["x"] = tc["x"] - extents.origin_x
+                tc["y"] = tc["y"] - extents.origin_y
+            transformed.append(tc)
+        (data_dir / "components.json").write_text(json.dumps(transformed, indent=2))
     else:
         (data_dir / "components.json").write_text("[]")
 

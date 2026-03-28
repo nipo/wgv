@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from wgv.csv.bom import BomEntry, parse_bom_csv
+from wgv.csv.merge import merge_bom_placement
+from wgv.csv.placement import PlacementEntry, parse_placement_csv
 from wgv.gerber.layers import BoardLayer
 from wgv.gerber.parser import board_bounding_box, identify_layers, load_layer_stack
 from wgv.site.generator import generate_site
@@ -34,6 +37,14 @@ class Board:
         self._stack = load_layer_stack(self._gerber_path)
         self._layers = identify_layers(self._stack)
         self._bounds = board_bounding_box(self._layers)
+
+        # Parse CSV data
+        self._bom: list[BomEntry] | None = None
+        self._placement: list[PlacementEntry] | None = None
+        if self._bom_csv:
+            self._bom = parse_bom_csv(self._bom_csv)
+        if self._placement_csv:
+            self._placement = parse_placement_csv(self._placement_csv)
 
     @property
     def name(self) -> str:
@@ -72,6 +83,11 @@ class Board:
         (_, min_y), (_, max_y) = self._bounds
         return max_y - min_y
 
+    @property
+    def components(self) -> list[dict]:
+        """Merged BOM + placement component list."""
+        return merge_bom_placement(self._bom, self._placement)
+
     def generate(
         self,
         output_dir: Path,
@@ -89,8 +105,9 @@ class Board:
             jobs: Number of parallel workers (default: CPU count).
         """
         assert self._bounds is not None, "Cannot render a board with no geometry"
-        # TODO: CSV parsing will populate components in Phase 4
-        components = None
+
+        components = self.components if (self._bom or self._placement) else None
+
         generate_site(
             board_name=self.name,
             generator=self.generator,
