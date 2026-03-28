@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import logging
+import math
 from pathlib import Path
+
+from gerbonara.utils import MM
 
 from wgv.csv.bom import BomEntry, parse_bom_csv
 from wgv.csv.merge import merge_bom_placement
 from wgv.csv.placement import PlacementEntry, parse_placement_csv
-from wgv.gerber.layers import BoardLayer
+from wgv.gerber.layers import BoardLayer, LayerType
 from wgv.gerber.parser import board_bounding_box, identify_layers, load_layer_stack
 from wgv.site.generator import generate_site
 
@@ -95,9 +98,9 @@ class Board:
         """Compute the (dx, dy) offset to convert placement coords to gerber coords.
 
         KiCad (and some other EDA tools) can use a different origin for
-        placement/drill files vs gerber files. We detect this by aligning the
-        center of the placement bounding box with the center of the gerber
-        bounding box.
+        placement/drill files vs gerber files. We detect this by matching
+        pad positions in the gerber paste/mask layers against placement
+        coordinates.
 
         Returns (offset_x, offset_y) such that:
             gerber_x = placement_x + offset_x
@@ -106,33 +109,69 @@ class Board:
         if not self._placement or self._bounds is None:
             return (0.0, 0.0)
 
-        placed = [p for p in self._placement]
-        if not placed:
+        # Collect pad centers from front paste or front mask layer
+        pad_centers = self._extract_pad_centers()
+        if not pad_centers:
+            logger.warning("No paste/mask pads found, cannot compute placement offset")
             return (0.0, 0.0)
 
-        # Placement bounding box center
-        px_min = min(p.x for p in placed)
-        px_max = max(p.x for p in placed)
-        py_min = min(p.y for p in placed)
-        py_max = max(p.y for p in placed)
-        place_cx = (px_min + px_max) / 2
-        place_cy = (py_min + py_max) / 2
+        # For every (placement, pad) pair, compute offset = pad - placement.
+        # The correct offset will appear many times (one per matched pad).
+        # Collect all offsets and find the dominant cluster.
+        offset_votes: list[tuple[float, float]] = []
+        max_offset = max(self.width_mm, self.height_mm)
 
-        # Gerber bounding box center
-        (gx_min, gy_min), (gx_max, gy_max) = self._bounds
-        gerber_cx = (gx_min + gx_max) / 2
-        gerber_cy = (gy_min + gy_max) / 2
+        for pe in self._placement:
+            if pe.side != "top":
+                continue
+            for gx, gy in pad_centers:
+                dx = gx - pe.x
+                dy = gy - pe.y
+                # Skip implausible offsets (larger than board)
+                if abs(dx) > max_offset or abs(dy) > max_offset:
+                    continue
+                offset_votes.append((dx, dy))
 
-        offset_x = gerber_cx - place_cx
-        offset_y = gerber_cy - place_cy
+        if not offset_votes:
+            return (0.0, 0.0)
 
-        if abs(offset_x) > 0.5 or abs(offset_y) > 0.5:
+        # Cluster votes: find the offset that most entries agree on.
+        # Use a simple binning approach with 0.5mm tolerance.
+        best_offset = _find_consensus_offset(offset_votes, tolerance=0.5)
+
+        if abs(best_offset[0]) > 0.1 or abs(best_offset[1]) > 0.1:
             logger.info(
-                "Detected placement-to-gerber offset: dx=%.2f dy=%.2f mm",
-                offset_x, offset_y,
+                "Detected placement-to-gerber offset: dx=%.2f dy=%.2f mm "
+                "(from pad matching)",
+                best_offset[0], best_offset[1],
             )
 
-        return (offset_x, offset_y)
+        return best_offset
+
+    def _extract_pad_centers(self) -> list[tuple[float, float]]:
+        """Extract pad center positions from front paste or front mask layer."""
+        # Prefer paste (only pads, no traces). Fall back to mask.
+        for target_type in (LayerType.F_PASTE, LayerType.F_MASK):
+            for bl in self._layers:
+                if bl.layer_type != target_type:
+                    continue
+                centers = []
+                for obj in bl.source_file.objects:
+                    for prim in obj.to_primitives(unit=MM):
+                        bb = prim.bounding_box()
+                        if bb is None:
+                            continue
+                        (px_min, py_min), (px_max, py_max) = bb
+                        cx = (px_min + px_max) / 2
+                        cy = (py_min + py_max) / 2
+                        centers.append((cx, cy))
+                if centers:
+                    logger.info(
+                        "Using %d pad centers from %s for offset detection",
+                        len(centers), bl.display_name,
+                    )
+                    return centers
+        return []
 
     def generate(
         self,
@@ -166,3 +205,45 @@ class Board:
             zoom_min=zoom_min,
             zoom_max=zoom_max,
         )
+
+
+def _find_consensus_offset(
+    votes: list[tuple[float, float]], tolerance: float
+) -> tuple[float, float]:
+    """Find the offset with the most votes using 2D histogram binning."""
+    if not votes:
+        return (0.0, 0.0)
+
+    # Bin votes into a 2D grid with bin_size = tolerance
+    bins: dict[tuple[int, int], list[tuple[float, float]]] = {}
+    for dx, dy in votes:
+        bx = round(dx / tolerance)
+        by = round(dy / tolerance)
+        key = (bx, by)
+        if key not in bins:
+            bins[key] = []
+        bins[key].append((dx, dy))
+
+    # Find the bin with the most votes (check neighbors too for edge cases)
+    best_count = 0
+    best_dx = 0.0
+    best_dy = 0.0
+
+    for (bx, by), bin_votes in bins.items():
+        # Merge with neighboring bins for robustness
+        merged = list(bin_votes)
+        for nbx in (bx - 1, bx, bx + 1):
+            for nby in (by - 1, by, by + 1):
+                if (nbx, nby) != (bx, by) and (nbx, nby) in bins:
+                    merged.extend(bins[(nbx, nby)])
+
+        if len(merged) > best_count:
+            best_count = len(merged)
+            best_dx = sum(v[0] for v in merged) / len(merged)
+            best_dy = sum(v[1] for v in merged) / len(merged)
+
+    logger.info(
+        "Offset consensus: %d/%d votes in best bin (%.1f%%)",
+        best_count, len(votes), 100 * best_count / len(votes),
+    )
+    return (best_dx, best_dy)
