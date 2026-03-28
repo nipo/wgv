@@ -179,9 +179,15 @@ html, body {
     border-top-color: #555;
 }
 
-/* --- Flip: mirror each tile image individually for correct stitching --- */
-#map.flipped .leaflet-tile {
+/* --- Flip: mirror tile images inside wrapper (avoids Leaflet inline transform) --- */
+#map.flipped .tile-img {
     transform: scaleX(-1);
+}
+
+.tile-img {
+    width: 256px;
+    height: 256px;
+    display: block;
 }
 
 /* --- Panel toggle --- */

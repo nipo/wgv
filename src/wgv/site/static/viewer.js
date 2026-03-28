@@ -40,13 +40,36 @@
     );
     map.fitBounds(boardBounds, { padding: [20, 20] });
 
-    // --- Flippable tile layer: mirrors tile X index when flipped ---
     let flipped = false;
+
+    // Custom GridLayer that wraps tile images in a div so we can CSS-flip
+    // the image independently of Leaflet's positioning transform.
+    const FlippableLayer = L.TileLayer.extend({
+        createTile: function(coords, done) {
+            const wrapper = document.createElement("div");
+            wrapper.className = "tile-wrapper";
+            wrapper.style.width = "256px";
+            wrapper.style.height = "256px";
+            wrapper.style.overflow = "hidden";
+
+            const img = document.createElement("img");
+            img.className = "tile-img";
+            img.alt = "";
+            img.setAttribute("role", "presentation");
+
+            img.onload = function() { done(null, wrapper); };
+            img.onerror = function() { done(null, wrapper); };
+            img.src = this.getTileUrl(coords);
+
+            wrapper.appendChild(img);
+            return wrapper;
+        }
+    });
 
     // --- Tile layers (one per gerber layer) ---
     const tileLayers = {};
     for (const layer of boardData.layers) {
-        tileLayers[layer.id] = L.tileLayer(
+        tileLayers[layer.id] = new FlippableLayer(
             "tiles/" + layer.id + "/{z}/{x}/{y}.png", {
                 tileSize: 256,
                 bounds: bounds,
@@ -131,6 +154,14 @@
 
     btnTop.addEventListener("click", () => setView("top"));
     btnBottom.addEventListener("click", () => setView("bottom"));
+
+    // --- Board outline debug rectangle ---
+    L.rectangle(boardBounds, {
+        color: "#00ff00",
+        weight: 2,
+        fill: false,
+        dashArray: "6 4",
+    }).addTo(map);
 
     // --- Component overlay ---
     const componentLayer = L.layerGroup().addTo(map);
