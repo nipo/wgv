@@ -184,8 +184,12 @@
         componentLayer.clearLayers();
         Object.keys(componentMarkers).forEach(k => delete componentMarkers[k]);
 
+        const viewSide = flipped ? "bottom" : "top";
         for (const comp of components) {
             if (!("x" in comp)) continue;
+            // Only show components matching the current view side
+            const compSide = comp.side || "top";
+            if (compSide !== viewSide) continue;
             let cx = comp.x;
             if (flipped) {
                 // Mirror X around board center
