@@ -11,10 +11,11 @@
     }
 
     // --- Map setup ---
-    // Custom CRS: like CRS.Simple but Y is not negated, so Y increases
-    // downward matching our tile rendering coordinate system.
+    // Custom CRS: Y increases downward (matching tile rendering), and scaled
+    // so that world_size_mm maps to 256 pixels at zoom 0 (one tile = world).
+    const scale = 256 / boardData.world_size;
     const YDownCRS = L.extend({}, L.CRS.Simple, {
-        transformation: new L.Transformation(1, 0, 1, 0)
+        transformation: new L.Transformation(scale, 0, scale, 0)
     });
 
     const bounds = L.latLngBounds(
