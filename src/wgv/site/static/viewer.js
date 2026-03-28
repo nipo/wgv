@@ -61,7 +61,7 @@
             const url = this._getFlippedUrl(coords);
 
             img.onload = function() { done(null, wrapper); };
-            img.onerror = function() { done(null, wrapper); };
+            img.onerror = function() { img.style.display = "none"; done(null, wrapper); };
             img.src = url;
 
             wrapper.appendChild(img);
