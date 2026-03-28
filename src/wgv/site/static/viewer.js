@@ -11,13 +11,19 @@
     }
 
     // --- Map setup ---
+    // Custom CRS: like CRS.Simple but Y is not negated, so Y increases
+    // downward matching our tile rendering coordinate system.
+    const YDownCRS = L.extend({}, L.CRS.Simple, {
+        transformation: new L.Transformation(1, 0, 1, 0)
+    });
+
     const bounds = L.latLngBounds(
         L.latLng(0, 0),
         L.latLng(boardData.world_size, boardData.world_size)
     );
 
     const map = L.map("map", {
-        crs: L.CRS.Simple,
+        crs: YDownCRS,
         minZoom: boardData.zoom_min,
         maxZoom: boardData.zoom_max + 2,  // allow upscaling beyond native
         maxBounds: bounds.pad(0.1),
