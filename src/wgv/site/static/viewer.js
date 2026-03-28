@@ -43,21 +43,10 @@
     // --- Flippable tile layer: mirrors tile X index when flipped ---
     let flipped = false;
 
-    const FlippableTileLayer = L.TileLayer.extend({
-        getTileUrl: function(coords) {
-            if (flipped) {
-                const max = Math.pow(2, coords.z) - 1;
-                coords = L.point(max - coords.x, coords.y);
-                coords.z = arguments[0].z;
-            }
-            return L.TileLayer.prototype.getTileUrl.call(this, coords);
-        }
-    });
-
     // --- Tile layers (one per gerber layer) ---
     const tileLayers = {};
     for (const layer of boardData.layers) {
-        tileLayers[layer.id] = new FlippableTileLayer(
+        tileLayers[layer.id] = L.tileLayer(
             "tiles/" + layer.id + "/{z}/{x}/{y}.png", {
                 tileSize: 256,
                 bounds: bounds,
@@ -119,6 +108,9 @@
         btnTop.classList.toggle("active", view === "top");
         btnBottom.classList.toggle("active", view === "bottom");
 
+        // Toggle CSS flip on individual tile images and overlay pane
+        document.getElementById("map").classList.toggle("flipped", flipped);
+
         // Update layer checkboxes to default visibility for the view
         for (const layer of boardData.layers) {
             const defaultOn = view === "top"
@@ -130,13 +122,6 @@
                 tileLayers[layer.id].addTo(map);
             } else {
                 map.removeLayer(tileLayers[layer.id]);
-            }
-        }
-
-        // Force tile layers to reload with new URL mapping
-        for (const id in tileLayers) {
-            if (map.hasLayer(tileLayers[id])) {
-                tileLayers[id].redraw();
             }
         }
 
