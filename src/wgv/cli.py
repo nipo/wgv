@@ -146,6 +146,20 @@ def _build_info_report(board: Board) -> dict:
                         "size": [round(ex2 - ex1, 3), round(ey2 - ey1, 3)],
                     }
 
+        # Drill bbox (shares origin with placement in KiCad)
+        for bl in board.layers:
+            if bl.layer_type in (LayerType.DRILL_PTH, LayerType.DRILL_NPTH):
+                bb = bl.source_file.bounding_box(unit=MM)
+                if bb:
+                    (dx1, dy1), (dx2, dy2) = bb
+                    key = "drill_pth_bbox" if bl.layer_type == LayerType.DRILL_PTH else "drill_npth_bbox"
+                    report[key] = {
+                        "min": [round(dx1, 3), round(dy1, 3)],
+                        "max": [round(dx2, 3), round(dy2, 3)],
+                        "centroid": [round((dx1 + dx2) / 2, 3), round((dy1 + dy2) / 2, 3)],
+                        "size": [round(dx2 - dx1, 3), round(dy2 - dy1, 3)],
+                    }
+
         # Y axis direction heuristic: if min_y < 0 and max_y < 0,
         # likely Y-down (KiCad-style) with origin above the board.
         # If min_y > 0, likely Y-up (standard gerber).
@@ -230,6 +244,16 @@ def _print_info_report(report: dict) -> None:
         print(f"  Centroid: ({eb['centroid'][0]:>10.3f}, {eb['centroid'][1]:>10.3f})")
         print(f"  Size:      {eb['size'][0]:.3f} x {eb['size'][1]:.3f} mm")
         print()
+
+    for drill_key, drill_label in [("drill_pth_bbox", "Drill PTH"), ("drill_npth_bbox", "Drill NPTH")]:
+        if drill_key in report:
+            db = report[drill_key]
+            print(f"{drill_label} bounding box (same origin as placement in KiCad):")
+            print(f"  Min:      ({db['min'][0]:>10.3f}, {db['min'][1]:>10.3f})")
+            print(f"  Max:      ({db['max'][0]:>10.3f}, {db['max'][1]:>10.3f})")
+            print(f"  Centroid: ({db['centroid'][0]:>10.3f}, {db['centroid'][1]:>10.3f})")
+            print(f"  Size:      {db['size'][0]:.3f} x {db['size'][1]:.3f} mm")
+            print()
 
     if "placement_bbox" in report:
         pb = report["placement_bbox"]

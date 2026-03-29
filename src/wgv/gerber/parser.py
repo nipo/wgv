@@ -220,6 +220,21 @@ def identify_layers(stack: LayerStack) -> list[BoardLayer]:
     if stack.drill_npth is not None and list(stack.drill_npth.objects):
         layers.append(BoardLayer(layer_type=LayerType.DRILL_NPTH, source_file=stack.drill_npth))
 
+    # Gerbonara puts drill files with unknown plating in _drill_layers
+    # (not drill_pth/drill_npth). Include them as PTH by default.
+    for drill_file in stack._drill_layers:
+        if list(drill_file.objects):
+            # Skip if we already have this file via drill_pth/drill_npth
+            if drill_file is stack.drill_pth or drill_file is stack.drill_npth:
+                continue
+            # Assign to PTH if no PTH yet, otherwise NPTH
+            if not any(bl.layer_type == LayerType.DRILL_PTH for bl in layers):
+                layers.append(BoardLayer(layer_type=LayerType.DRILL_PTH, source_file=drill_file))
+            elif not any(bl.layer_type == LayerType.DRILL_NPTH for bl in layers):
+                layers.append(BoardLayer(layer_type=LayerType.DRILL_NPTH, source_file=drill_file))
+            else:
+                logger.warning("Extra drill file ignored: %s", drill_file)
+
     layers.sort(key=lambda bl: bl.z_order)
     return layers
 
