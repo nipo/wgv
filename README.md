@@ -1,7 +1,7 @@
 # WGV — Web Gerber Viewer
 
-Generate fully static, interactive PCB viewer websites from Gerber
-manufacturing files. Open the result in any browser — no server
+Generate fully static, interactive PCB viewer website from Gerber
+manufacturing files. Open the result in any browser, no dynamic server
 required.
 
 ## Features
@@ -16,7 +16,15 @@ required.
 - Distance measurement tool (right-click two points)
 - Cursor position readout in mm and mils
 - Live placement offset adjustment in the viewer
-- Supports KiCad and Allegro exports, extensible to other EDA tools
+- Tested with KiCad and Allegro exports, may support other tools by
+  luck.
+
+## Limitations
+
+Sometimes, coordinates for drills, component placement and gerbers are
+not using the same origin.  wgv tries hard to reconcilate them but may
+fail.  This is the reason there are offset adjustment inputs in the
+final page.  Default offset can also be overridden at generation time.
 
 ## Installation
 
@@ -123,3 +131,13 @@ src/wgv/
     ├── generator.py    # Static site assembly
     └── static/         # HTML/JS/CSS + vendored Leaflet
 ```
+
+## License
+
+MIT
+
+## Notes
+
+This project has been mostly vibe-coded using Claude Code from
+Anthropic. Coding manually would have been more-or-less the same but
+would have taken 10x the time.
