@@ -180,6 +180,7 @@ class Board:
         zoom_min: int = 0,
         zoom_max: int = 6,
         jobs: int | None = None,
+        placement_offset_override: tuple[float, float] | None = None,
     ) -> None:
         """Generate the complete static viewer site.
 
@@ -188,11 +189,20 @@ class Board:
             zoom_min: Minimum zoom level for tile pyramid.
             zoom_max: Maximum zoom level for tile pyramid.
             jobs: Number of parallel workers (default: CPU count).
+            placement_offset_override: Manual (dx, dy) offset in mm.
+                Overrides auto-detection when provided.
         """
         assert self._bounds is not None, "Cannot render a board with no geometry"
 
         components = self.components if (self._bom or self._placement) else None
-        placement_offset = self._placement_to_gerber_offset()
+        if placement_offset_override is not None:
+            placement_offset = placement_offset_override
+            logger.info(
+                "Using manual placement offset: dx=%.2f dy=%.2f mm",
+                *placement_offset,
+            )
+        else:
+            placement_offset = self._placement_to_gerber_offset()
 
         generate_site(
             board_name=self.name,

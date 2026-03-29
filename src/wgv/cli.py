@@ -29,6 +29,11 @@ def main() -> None:
 @click.option("--placement", type=click.Path(exists=True), help="Placement CSV file.")
 @click.option("--zoom-min", type=int, default=0, help="Minimum zoom level.")
 @click.option("--zoom-max", type=int, default=6, help="Maximum zoom level.")
+@click.option(
+    "--placement-offset", type=(float, float), default=None,
+    help="Manual placement-to-gerber offset as 'DX DY' in mm. "
+         "Overrides auto-detection. Use 'wgv info' to diagnose.",
+)
 @click.option("-v", "--verbose", is_flag=True, help="Verbose logging.")
 def generate(
     gerber_path: str,
@@ -37,6 +42,7 @@ def generate(
     placement: str | None,
     zoom_min: int,
     zoom_max: int,
+    placement_offset: tuple[float, float] | None,
     verbose: bool,
 ) -> None:
     """Generate a static PCB viewer from Gerber files.
@@ -71,6 +77,7 @@ def generate(
         output_dir=Path(output_dir),
         zoom_min=zoom_min,
         zoom_max=zoom_max,
+        placement_offset_override=placement_offset,
     )
 
     log.info("Done! Open %s/index.html in a browser.", output_dir)
