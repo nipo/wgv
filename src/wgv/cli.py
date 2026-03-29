@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import sys
 from pathlib import Path
@@ -11,7 +12,12 @@ import click
 from wgv.board import Board
 
 
-@click.command()
+@click.group()
+def main() -> None:
+    """WGV — Web Gerber Viewer."""
+
+
+@main.command()
 @click.argument("gerber_path", type=click.Path(exists=True))
 @click.option(
     "-o", "--output", "output_dir",
@@ -24,7 +30,7 @@ from wgv.board import Board
 @click.option("--zoom-min", type=int, default=0, help="Minimum zoom level.")
 @click.option("--zoom-max", type=int, default=6, help="Maximum zoom level.")
 @click.option("-v", "--verbose", is_flag=True, help="Verbose logging.")
-def main(
+def generate(
     gerber_path: str,
     output_dir: str,
     bom: str | None,
@@ -68,3 +74,183 @@ def main(
     )
 
     log.info("Done! Open %s/index.html in a browser.", output_dir)
+
+
+@main.command()
+@click.argument("gerber_path", type=click.Path(exists=True))
+@click.option("--bom", type=click.Path(exists=True), help="BOM CSV file.")
+@click.option("--placement", type=click.Path(exists=True), help="Placement CSV file.")
+@click.option("-v", "--verbose", is_flag=True, help="Verbose logging.")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON.")
+def info(
+    gerber_path: str,
+    bom: str | None,
+    placement: str | None,
+    verbose: bool,
+    as_json: bool,
+) -> None:
+    """Show coordinate system diagnostics for gerber and placement data.
+
+    Prints bounding boxes, centroids, axis directions, and the offset
+    correction that would be applied during generation.
+    """
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.WARNING,
+        format="%(levelname)s: %(message)s",
+    )
+
+    board = Board(
+        gerber_path=Path(gerber_path),
+        bom_csv=Path(bom) if bom else None,
+        placement_csv=Path(placement) if placement else None,
+    )
+
+    report = _build_info_report(board)
+
+    if as_json:
+        print(json.dumps(report, indent=2))
+    else:
+        _print_info_report(report)
+
+
+def _build_info_report(board: Board) -> dict:
+    from gerbonara.utils import MM
+    from wgv.gerber.layers import LayerType
+
+    report: dict = {
+        "board_name": board.name,
+        "generator": board.generator,
+        "layers": [bl.display_name for bl in board.layers],
+    }
+
+    # Gerber bounding box (overall and per key layer)
+    if board.bounds:
+        (gx1, gy1), (gx2, gy2) = board.bounds
+        report["gerber_bbox"] = {
+            "min": [round(gx1, 3), round(gy1, 3)],
+            "max": [round(gx2, 3), round(gy2, 3)],
+            "centroid": [round((gx1 + gx2) / 2, 3), round((gy1 + gy2) / 2, 3)],
+            "size": [round(gx2 - gx1, 3), round(gy2 - gy1, 3)],
+        }
+
+        # Edge.Cuts specifically
+        for bl in board.layers:
+            if bl.layer_type == LayerType.EDGE_CUTS:
+                bb = bl.source_file.bounding_box(unit=MM)
+                if bb:
+                    (ex1, ey1), (ex2, ey2) = bb
+                    report["edge_cuts_bbox"] = {
+                        "min": [round(ex1, 3), round(ey1, 3)],
+                        "max": [round(ex2, 3), round(ey2, 3)],
+                        "centroid": [round((ex1 + ex2) / 2, 3), round((ey1 + ey2) / 2, 3)],
+                        "size": [round(ex2 - ex1, 3), round(ey2 - ey1, 3)],
+                    }
+
+        # Y axis direction heuristic: if min_y < 0 and max_y < 0,
+        # likely Y-down (KiCad-style) with origin above the board.
+        # If min_y > 0, likely Y-up (standard gerber).
+        if gy1 >= 0 and gy2 >= 0:
+            report["gerber_y_direction"] = "likely Y-up (standard gerber)"
+        elif gy1 < 0 and gy2 < 0:
+            report["gerber_y_direction"] = "likely Y-down (KiCad-style, all negative)"
+        else:
+            report["gerber_y_direction"] = "mixed sign (origin inside board area)"
+
+    # Placement bounding box
+    if board._placement:
+        placed = board._placement
+        px_min = min(p.x for p in placed)
+        px_max = max(p.x for p in placed)
+        py_min = min(p.y for p in placed)
+        py_max = max(p.y for p in placed)
+        report["placement_bbox"] = {
+            "min": [round(px_min, 3), round(py_min, 3)],
+            "max": [round(px_max, 3), round(py_max, 3)],
+            "centroid": [round((px_min + px_max) / 2, 3), round((py_min + py_max) / 2, 3)],
+            "size": [round(px_max - px_min, 3), round(py_max - py_min, 3)],
+            "count": len(placed),
+        }
+
+        if py_min >= 0 and py_max >= 0:
+            report["placement_y_direction"] = "all positive"
+        elif py_min < 0 and py_max < 0:
+            report["placement_y_direction"] = "all negative"
+        else:
+            report["placement_y_direction"] = "mixed sign"
+
+        # Compare sizes: placement range vs gerber range
+        if board.bounds:
+            gw = gx2 - gx1
+            gh = gy2 - gy1
+            pw = px_max - px_min
+            ph = py_max - py_min
+            report["size_comparison"] = {
+                "gerber_wxh": f"{gw:.1f} x {gh:.1f}",
+                "placement_wxh": f"{pw:.1f} x {ph:.1f}",
+                "ratio_w": round(pw / gw, 3) if gw > 0 else None,
+                "ratio_h": round(ph / gh, 3) if gh > 0 else None,
+            }
+
+    # Offset correction
+    offset = board._placement_to_gerber_offset()
+    report["correction"] = {
+        "offset_x": round(offset[0], 3),
+        "offset_y": round(offset[1], 3),
+        "description": (
+            f"gerber_x = placement_x + {offset[0]:.3f}, "
+            f"gerber_y = placement_y + {offset[1]:.3f}"
+        ),
+    }
+
+    return report
+
+
+def _print_info_report(report: dict) -> None:
+    print(f"Board: {report['board_name']}")
+    if report.get("generator"):
+        print(f"Generator: {report['generator']}")
+    print(f"Layers ({len(report['layers'])}): {', '.join(report['layers'])}")
+    print()
+
+    if "gerber_bbox" in report:
+        gb = report["gerber_bbox"]
+        print("Gerber bounding box (used for tile rendering):")
+        print(f"  Min:      ({gb['min'][0]:>10.3f}, {gb['min'][1]:>10.3f})")
+        print(f"  Max:      ({gb['max'][0]:>10.3f}, {gb['max'][1]:>10.3f})")
+        print(f"  Centroid: ({gb['centroid'][0]:>10.3f}, {gb['centroid'][1]:>10.3f})")
+        print(f"  Size:      {gb['size'][0]:.3f} x {gb['size'][1]:.3f} mm")
+        print(f"  Y axis:    {report.get('gerber_y_direction', '?')}")
+        print()
+
+    if "edge_cuts_bbox" in report:
+        eb = report["edge_cuts_bbox"]
+        print("Edge.Cuts bounding box (physical board outline):")
+        print(f"  Min:      ({eb['min'][0]:>10.3f}, {eb['min'][1]:>10.3f})")
+        print(f"  Max:      ({eb['max'][0]:>10.3f}, {eb['max'][1]:>10.3f})")
+        print(f"  Centroid: ({eb['centroid'][0]:>10.3f}, {eb['centroid'][1]:>10.3f})")
+        print(f"  Size:      {eb['size'][0]:.3f} x {eb['size'][1]:.3f} mm")
+        print()
+
+    if "placement_bbox" in report:
+        pb = report["placement_bbox"]
+        print(f"Placement bounding box ({pb['count']} components):")
+        print(f"  Min:      ({pb['min'][0]:>10.3f}, {pb['min'][1]:>10.3f})")
+        print(f"  Max:      ({pb['max'][0]:>10.3f}, {pb['max'][1]:>10.3f})")
+        print(f"  Centroid: ({pb['centroid'][0]:>10.3f}, {pb['centroid'][1]:>10.3f})")
+        print(f"  Size:      {pb['size'][0]:.3f} x {pb['size'][1]:.3f} mm")
+        print(f"  Y axis:    {report.get('placement_y_direction', '?')}")
+        print()
+
+    if "size_comparison" in report:
+        sc = report["size_comparison"]
+        print("Size comparison:")
+        print(f"  Gerber:    {sc['gerber_wxh']} mm")
+        print(f"  Placement: {sc['placement_wxh']} mm")
+        print(f"  Ratio:     W={sc['ratio_w']}, H={sc['ratio_h']}")
+        print()
+
+    if "correction" in report:
+        c = report["correction"]
+        print("Correction applied:")
+        print(f"  Offset:    dx={c['offset_x']:+.3f}  dy={c['offset_y']:+.3f} mm")
+        print(f"  Formula:   {c['description']}")
