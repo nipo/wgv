@@ -19,6 +19,10 @@ required.
 - Tested with KiCad and Allegro exports, may support other tools by
   luck.
 
+## Result
+
+![Demo](shots/demo.webp)
+
 ## Limitations
 
 Sometimes, coordinates for drills, component placement and gerbers are
