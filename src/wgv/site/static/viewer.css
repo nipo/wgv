@@ -210,6 +210,79 @@ html, body {
     background: #3a3a3a;
 }
 
+/* --- Placement offset controls --- */
+#offset-section {
+    margin-top: 12px;
+    border-top: 1px solid #444;
+    padding-top: 12px;
+}
+
+.offset-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 4px;
+}
+
+.offset-row label {
+    width: 20px;
+    font-size: 12px;
+    color: #999;
+}
+
+.offset-row input[type="number"] {
+    width: 64px;
+    padding: 3px 4px;
+    border: 1px solid #555;
+    border-radius: 3px;
+    background: #333;
+    color: #e0e0e0;
+    font-size: 12px;
+    text-align: center;
+    -moz-appearance: textfield;
+}
+
+.offset-row input[type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+}
+
+.offset-btn {
+    width: 24px;
+    height: 24px;
+    border: 1px solid #555;
+    border-radius: 3px;
+    background: #333;
+    color: #ccc;
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1;
+    padding: 0;
+}
+
+.offset-btn:hover {
+    background: #444;
+}
+
+.offset-unit {
+    font-size: 11px;
+    color: #777;
+}
+
+#offset-reset {
+    margin-top: 4px;
+    padding: 3px 8px;
+    border: 1px solid #555;
+    border-radius: 3px;
+    background: #333;
+    color: #ccc;
+    cursor: pointer;
+    font-size: 12px;
+}
+
+#offset-reset:hover {
+    background: #444;
+}
+
 /* --- Board info --- */
 #board-info {
     font-size: 12px;

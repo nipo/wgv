@@ -216,6 +216,12 @@
     // Board center X in tile space for mirroring
     const boardCenterX = boardData.board_x + boardData.board_w / 2;
 
+    // Live placement offset (in mm, applied as gerber-space correction)
+    // Positive dX = shift components right in gerber space = right in tile space
+    // Positive dY = shift components up in gerber space = up on screen = negative tile Y
+    let liveOffsetX = 0;
+    let liveOffsetY = 0;
+
     function updateComponentMarkers() {
         componentLayer.clearLayers();
         Object.keys(componentMarkers).forEach(k => delete componentMarkers[k]);
@@ -226,12 +232,14 @@
             // Only show components matching the current view side
             const compSide = comp.side || "top";
             if (compSide !== viewSide) continue;
-            let cx = comp.x;
+            // Apply live offset (in tile space: dX direct, dY negated)
+            let cx = comp.x + liveOffsetX;
+            let cy = comp.y - liveOffsetY;
             if (flipped) {
                 // Mirror X around board center
                 cx = 2 * boardCenterX - cx;
             }
-            const latlng = L.latLng(comp.y, cx);
+            const latlng = L.latLng(cy, cx);
             const marker = L.circleMarker(latlng, {
                 radius: 4,
                 color: "#ffcc00",
@@ -328,6 +336,38 @@
     if (boardData.generator) {
         boardInfo.textContent += ` (${boardData.generator})`;
     }
+
+    // --- Placement offset controls ---
+    const offsetXInput = document.getElementById("offset-x");
+    const offsetYInput = document.getElementById("offset-y");
+
+    function applyOffset() {
+        liveOffsetX = parseFloat(offsetXInput.value) || 0;
+        liveOffsetY = parseFloat(offsetYInput.value) || 0;
+        updateComponentMarkers();
+        if (componentsVisible) {
+            componentLayer.addTo(map);
+        }
+    }
+
+    offsetXInput.addEventListener("change", applyOffset);
+    offsetYInput.addEventListener("change", applyOffset);
+
+    for (const btn of document.querySelectorAll(".offset-btn")) {
+        btn.addEventListener("click", function() {
+            const axis = this.dataset.axis;
+            const dir = parseFloat(this.dataset.dir);
+            const input = axis === "x" ? offsetXInput : offsetYInput;
+            input.value = (parseFloat(input.value) || 0) + dir * parseFloat(input.step);
+            applyOffset();
+        });
+    }
+
+    document.getElementById("offset-reset").addEventListener("click", function() {
+        offsetXInput.value = "0";
+        offsetYInput.value = "0";
+        applyOffset();
+    });
 
     // --- Panel toggle ---
     const panel = document.getElementById("panel");
