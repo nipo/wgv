@@ -131,6 +131,36 @@
         }
     }
 
+    // Add "Components" pseudo-layer to the layer panel
+    let componentsVisible = true;
+    {
+        const div = document.createElement("div");
+        div.className = "layer-item";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.id = "layer-cb-components";
+        cb.checked = true;
+        cb.addEventListener("change", function() {
+            componentsVisible = this.checked;
+            if (componentsVisible) {
+                componentLayer.addTo(map);
+            } else {
+                map.removeLayer(componentLayer);
+            }
+        });
+        const swatch = document.createElement("span");
+        swatch.className = "layer-swatch";
+        swatch.style.background = "rgba(255,204,0,0.7)";
+        const name = document.createElement("span");
+        name.className = "layer-name";
+        name.textContent = "Components";
+        name.title = "Components";
+        div.appendChild(cb);
+        div.appendChild(swatch);
+        div.appendChild(name);
+        layerList.appendChild(div);
+    }
+
     // --- View toggle (Top / Bottom) ---
     let currentView = "top";
     const btnTop = document.getElementById("btn-top");
@@ -161,6 +191,12 @@
 
         // Update component markers for flipped view
         updateComponentMarkers();
+        // Respect component layer visibility
+        if (componentsVisible) {
+            componentLayer.addTo(map);
+        } else {
+            map.removeLayer(componentLayer);
+        }
     }
 
     btnTop.addEventListener("click", () => setView("top"));
