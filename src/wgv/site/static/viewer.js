@@ -369,6 +369,90 @@
         applyOffset();
     });
 
+    // --- Cursor position display ---
+    const cursorPosEl = document.getElementById("cursor-pos");
+
+    // Convert tile-space latLng to board-relative mm.
+    // Tile space: X = gerber_x - tile_origin_x, Y = tile_origin_y_top - gerber_y
+    // Board-relative: X from board left edge, Y from board top edge
+    function tileToBoard(latlng) {
+        const tx = latlng.lng;  // tile space X
+        const ty = latlng.lat;  // tile space Y
+        const bx = tx - boardData.board_x;          // mm from board left
+        const by = ty - boardData.board_y;           // mm from board top
+        return { x: bx, y: by };
+    }
+
+    function fmtMm(v) { return v.toFixed(2); }
+    function fmtMil(v) { return (v / 0.0254).toFixed(1); }
+
+    map.on("mousemove", function(e) {
+        const p = tileToBoard(e.latlng);
+        cursorPosEl.textContent =
+            `X: ${fmtMm(p.x)} mm (${fmtMil(p.x)} mil)  ` +
+            `Y: ${fmtMm(p.y)} mm (${fmtMil(p.y)} mil)`;
+    });
+
+    map.on("mouseout", function() {
+        cursorPosEl.textContent = "--";
+    });
+
+    // --- Distance measurement tool ---
+    const measureInfoEl = document.getElementById("measure-info");
+    let measureStart = null;
+    let measureLine = null;
+    let measureEndMarker = null;
+
+    map.on("contextmenu", function(e) {
+        e.originalEvent.preventDefault();
+
+        if (!measureStart) {
+            // First click: set start point
+            measureStart = e.latlng;
+            if (measureLine) { map.removeLayer(measureLine); measureLine = null; }
+            if (measureEndMarker) { map.removeLayer(measureEndMarker); measureEndMarker = null; }
+            measureInfoEl.textContent = "Click again to measure distance...";
+        } else {
+            // Second click: compute distance
+            const p1 = tileToBoard(measureStart);
+            const p2 = tileToBoard(e.latlng);
+            const dx = p2.x - p1.x;
+            const dy = p2.y - p1.y;
+            const dist = Math.sqrt(dx * dx + dy * dy);
+
+            measureInfoEl.innerHTML =
+                `d: ${fmtMm(dist)} mm (${fmtMil(dist)} mil) &nbsp; ` +
+                `dx: ${fmtMm(dx)} &nbsp; dy: ${fmtMm(dy)}`;
+
+            // Draw line
+            if (measureLine) map.removeLayer(measureLine);
+            if (measureEndMarker) map.removeLayer(measureEndMarker);
+
+            measureLine = L.polyline([measureStart, e.latlng], {
+                color: "#ff4444",
+                weight: 2,
+                dashArray: "6 4",
+            }).addTo(map);
+
+            measureEndMarker = L.layerGroup([
+                L.circleMarker(measureStart, { radius: 4, color: "#ff4444", fillOpacity: 1, weight: 0 }),
+                L.circleMarker(e.latlng, { radius: 4, color: "#ff4444", fillOpacity: 1, weight: 0 }),
+            ]).addTo(map);
+
+            measureStart = null;
+        }
+    });
+
+    // Escape clears measurement
+    document.addEventListener("keydown", function(e) {
+        if (e.key === "Escape") {
+            measureStart = null;
+            if (measureLine) { map.removeLayer(measureLine); measureLine = null; }
+            if (measureEndMarker) { map.removeLayer(measureEndMarker); measureEndMarker = null; }
+            measureInfoEl.textContent = "";
+        }
+    });
+
     // --- Panel toggle ---
     const panel = document.getElementById("panel");
     const panelToggle = document.getElementById("panel-toggle");
