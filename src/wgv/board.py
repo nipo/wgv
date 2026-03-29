@@ -178,7 +178,7 @@ class Board:
         output_dir: Path,
         *,
         zoom_min: int = 0,
-        zoom_max: int = 6,
+        zoom_max: int | None = None,
         jobs: int | None = None,
         placement_offset_override: tuple[float, float] | None = None,
     ) -> None:
@@ -187,12 +187,24 @@ class Board:
         Args:
             output_dir: Directory to write the static site to.
             zoom_min: Minimum zoom level for tile pyramid.
-            zoom_max: Maximum zoom level for tile pyramid.
+            zoom_max: Maximum zoom level. None = auto (0.5 mil/pixel).
             jobs: Number of parallel workers (default: CPU count).
             placement_offset_override: Manual (dx, dy) offset in mm.
                 Overrides auto-detection when provided.
         """
         assert self._bounds is not None, "Cannot render a board with no geometry"
+
+        from wgv.render.tiles import TileExtents
+        extents = TileExtents.from_bounds(self._bounds)
+        if zoom_max is None:
+            # Target: 0.5 mil = 0.0127 mm per pixel
+            zoom_max = extents.max_zoom_for_resolution(0.0127)
+            logger.info(
+                "Auto zoom_max=%d (%.1f um/px at max zoom, board %.0fx%.0fmm)",
+                zoom_max,
+                extents.mm_per_pixel(zoom_max) * 1000,
+                self.width_mm, self.height_mm,
+            )
 
         components = self.components if (self._bom or self._placement) else None
         if placement_offset_override is not None:

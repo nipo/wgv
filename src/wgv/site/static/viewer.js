@@ -397,59 +397,70 @@
         cursorPosEl.textContent = "--";
     });
 
-    // --- Distance measurement tool ---
+    // --- Distance measurement tool (right-click) ---
     const measureInfoEl = document.getElementById("measure-info");
     let measureStart = null;
     let measureLine = null;
-    let measureEndMarker = null;
+    let measureMarkers = null;
+
+    function clearMeasure() {
+        measureStart = null;
+        if (measureLine) { map.removeLayer(measureLine); measureLine = null; }
+        if (measureMarkers) { map.removeLayer(measureMarkers); measureMarkers = null; }
+        measureInfoEl.textContent = "";
+    }
+
+    function updateMeasureLine(endLatLng) {
+        if (!measureStart) return;
+        if (measureLine) map.removeLayer(measureLine);
+        if (measureMarkers) map.removeLayer(measureMarkers);
+
+        measureLine = L.polyline([measureStart, endLatLng], {
+            color: "#ff4444",
+            weight: 2,
+            dashArray: "6 4",
+        }).addTo(map);
+
+        measureMarkers = L.layerGroup([
+            L.circleMarker(measureStart, { radius: 4, color: "#ff4444", fillOpacity: 1, weight: 0 }),
+            L.circleMarker(endLatLng, { radius: 4, color: "#ff4444", fillOpacity: 1, weight: 0 }),
+        ]).addTo(map);
+
+        const p1 = tileToBoard(measureStart);
+        const p2 = tileToBoard(endLatLng);
+        const dx = p2.x - p1.x;
+        const dy = p2.y - p1.y;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        measureInfoEl.innerHTML =
+            `d: ${fmtMm(dist)} mm (${fmtMil(dist)} mil) &nbsp; ` +
+            `dx: ${fmtMm(dx)} &nbsp; dy: ${fmtMm(dy)}`;
+    }
 
     map.on("contextmenu", function(e) {
         e.originalEvent.preventDefault();
 
         if (!measureStart) {
-            // First click: set start point
+            // First click: set start point, clear previous
+            clearMeasure();
             measureStart = e.latlng;
-            if (measureLine) { map.removeLayer(measureLine); measureLine = null; }
-            if (measureEndMarker) { map.removeLayer(measureEndMarker); measureEndMarker = null; }
-            measureInfoEl.textContent = "Click again to measure distance...";
+            measureInfoEl.textContent = "Right-click to set end point...";
         } else {
-            // Second click: compute distance
-            const p1 = tileToBoard(measureStart);
-            const p2 = tileToBoard(e.latlng);
-            const dx = p2.x - p1.x;
-            const dy = p2.y - p1.y;
-            const dist = Math.sqrt(dx * dx + dy * dy);
-
-            measureInfoEl.innerHTML =
-                `d: ${fmtMm(dist)} mm (${fmtMil(dist)} mil) &nbsp; ` +
-                `dx: ${fmtMm(dx)} &nbsp; dy: ${fmtMm(dy)}`;
-
-            // Draw line
-            if (measureLine) map.removeLayer(measureLine);
-            if (measureEndMarker) map.removeLayer(measureEndMarker);
-
-            measureLine = L.polyline([measureStart, e.latlng], {
-                color: "#ff4444",
-                weight: 2,
-                dashArray: "6 4",
-            }).addTo(map);
-
-            measureEndMarker = L.layerGroup([
-                L.circleMarker(measureStart, { radius: 4, color: "#ff4444", fillOpacity: 1, weight: 0 }),
-                L.circleMarker(e.latlng, { radius: 4, color: "#ff4444", fillOpacity: 1, weight: 0 }),
-            ]).addTo(map);
-
+            // Second click: finalize
+            updateMeasureLine(e.latlng);
             measureStart = null;
         }
     });
 
-    // Escape clears measurement
+    // Live rubber-band while measuring
+    map.on("mousemove", function(e) {
+        if (measureStart) {
+            updateMeasureLine(e.latlng);
+        }
+    });
+
     document.addEventListener("keydown", function(e) {
         if (e.key === "Escape") {
-            measureStart = null;
-            if (measureLine) { map.removeLayer(measureLine); measureLine = null; }
-            if (measureEndMarker) { map.removeLayer(measureEndMarker); measureEndMarker = null; }
-            measureInfoEl.textContent = "";
+            clearMeasure();
         }
     });
 

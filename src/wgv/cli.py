@@ -28,7 +28,7 @@ def main() -> None:
 @click.option("--bom", type=click.Path(exists=True), help="BOM CSV file.")
 @click.option("--placement", type=click.Path(exists=True), help="Placement CSV file.")
 @click.option("--zoom-min", type=int, default=0, help="Minimum zoom level.")
-@click.option("--zoom-max", type=int, default=6, help="Maximum zoom level.")
+@click.option("--zoom-max", type=int, default=None, help="Maximum zoom level (default: auto, targeting 0.5 mil/pixel).")
 @click.option(
     "--placement-offset", type=(float, float), default=None,
     help="Manual placement-to-gerber offset as 'DX DY' in mm. "
@@ -71,7 +71,10 @@ def generate(
         sys.exit(1)
 
     log.info("Board size: %.1f x %.1f mm", board.width_mm, board.height_mm)
-    log.info("Generating tiles (zoom %d-%d)...", zoom_min, zoom_max)
+    if zoom_max is not None:
+        log.info("Generating tiles (zoom %d-%d)...", zoom_min, zoom_max)
+    else:
+        log.info("Generating tiles (zoom %d-auto)...", zoom_min)
 
     board.generate(
         output_dir=Path(output_dir),

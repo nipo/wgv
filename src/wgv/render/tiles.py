@@ -75,6 +75,18 @@ class TileExtents:
         tiles_per_side = 2**zoom
         return self.world_size_mm / (tiles_per_side * TILE_SIZE)
 
+    def max_zoom_for_resolution(self, target_mm_per_pixel: float) -> int:
+        """Compute the minimum zoom level that achieves the target resolution.
+
+        Returns the zoom level where mm_per_pixel <= target_mm_per_pixel.
+        """
+        # mm_per_pixel at zoom z = world_size / (2^z * TILE_SIZE)
+        # We want world_size / (2^z * TILE_SIZE) <= target
+        # 2^z >= world_size / (target * TILE_SIZE)
+        import math
+        z = math.ceil(math.log2(self.world_size_mm / (target_mm_per_pixel * TILE_SIZE)))
+        return max(0, z)
+
     def tile_bounds_mm(
         self, z: int, tx: int, ty: int
     ) -> tuple[float, float, float, float]:
