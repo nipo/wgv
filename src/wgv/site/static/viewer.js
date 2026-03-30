@@ -233,6 +233,9 @@ class Viewer {
                 this._clearMeasure();
                 this._cancelBoxZoom();
             }
+            if (e.key === "Home") {
+                this._fitBoard(true);
+            }
         });
     }
 
@@ -249,26 +252,12 @@ class Viewer {
         this._h = h;
     }
 
-    _fitBoard() {
-        const padFrac = 0.05;
-        const bw = this._boardMaxX - this._boardMinX;
-        const bh = this._boardMaxY - this._boardMinY;
-        const pw = bw * (1 + 2 * padFrac);
-        const ph = bh * (1 + 2 * padFrac);
-
-        // Scale to fit
-        const k = Math.min(this._w / pw, this._h / ph);
-
-        // Center: we want gerber center → screen center
-        // screen_x = k * gx + tx  →  tx = screenCenterX - k * boardCenterGX
-        // screen_y = -k * gy + ty  →  ty = screenCenterY + k * boardCenterGY
-        const cx = (this._boardMinX + this._boardMaxX) / 2;
-        const cy = (this._boardMinY + this._boardMaxY) / 2;
-        const tx = this._w / 2 - k * cx;
-        const ty = this._h / 2 + k * cy;
-
-        const t = d3.zoomIdentity.translate(tx, ty).scale(k);
-        this._d3canvas.call(this._zoom.transform, t);
+    _fitBoard(animate) {
+        this._zoomToRect(
+            this._boardMinX, this._boardMinY,
+            this._boardMaxX, this._boardMaxY,
+            animate,
+        );
     }
 
     zoomTo(gx, gy, k) {
@@ -687,7 +676,7 @@ class Viewer {
         const gMinY = Math.min(gy1, gy2);
         const gMaxY = Math.max(gy1, gy2);
 
-        this._zoomToRect(gMinX, gMinY, gMaxX, gMaxY);
+        this._zoomToRect(gMinX, gMinY, gMaxX, gMaxY, true);
     }
 
     _cancelBoxZoom() {
@@ -696,7 +685,7 @@ class Viewer {
         this.render();
     }
 
-    _zoomToRect(gMinX, gMinY, gMaxX, gMaxY) {
+    _zoomToRect(gMinX, gMinY, gMaxX, gMaxY, animate) {
         const padFrac = 0.05;
         const pw = (gMaxX - gMinX) * (1 + 2 * padFrac);
         const ph = (gMaxY - gMinY) * (1 + 2 * padFrac);
@@ -713,7 +702,11 @@ class Viewer {
         const ty = this._h / 2 + k * cy;
 
         const t = d3.zoomIdentity.translate(tx, ty).scale(k);
-        this._d3canvas.transition().duration(300).call(this._zoom.transform, t);
+        if (animate) {
+            this._d3canvas.transition().duration(300).call(this._zoom.transform, t);
+        } else {
+            this._d3canvas.call(this._zoom.transform, t);
+        }
     }
 
     _renderBoxZoom(ctx, dpr) {
