@@ -7,13 +7,16 @@ required.
 ## Features
 
 - Render all copper, silk, mask, paste, drill, and outline layers
-- Leaflet-based pan/zoom with tiled rendering at multiple zoom levels
+- Client-side Canvas rendering with d3-zoom pan/zoom/pinch
 - Toggle individual layers on/off
 - Top and bottom view (mirrored) with per-side layer defaults
 - BOM and placement CSV overlay with component markers
-- Search components by reference designator or value
-- Click search result to auto-switch view side and zoom to component
-- Distance measurement tool (right-click two points)
+- Search components by reference designator or value (Enter to
+  select first match)
+- Click component to show details, click search result to
+  auto-switch view side and zoom to component
+- Distance measurement tool (right-click to start, left or
+  right-click to finish) with on-canvas label
 - Cursor position readout in mm and mils
 - Live placement offset adjustment in the viewer
 - Tested with KiCad and Allegro exports, may support other tools by
@@ -32,13 +35,10 @@ final page.  Default offset can also be overridden at generation time.
 
 ## Installation
 
-Requires Python 3.13+ and Cairo (for raster rendering).
+Requires Python 3.13+. No native dependencies — rendering is done
+client-side in the browser.
 
 ```sh
-# Install Cairo (macOS)
-brew install cairo
-
-# Install WGV
 pip install -e ".[dev]"
 ```
 
@@ -93,8 +93,10 @@ Use `--json` for machine-readable output.
 | Drag | Pan |
 | Top / Bottom buttons | Switch view side (layers + flip) |
 | Layer checkboxes | Toggle layer visibility |
-| Search box | Find component by ref or value |
-| Right-click × 2 | Measure distance between two points |
+| Search box (+ Enter) | Find component by ref or value |
+| Click on component | Show component details popup |
+| Right-click | Start / finish distance measurement |
+| Left-click (while measuring) | Finish distance measurement |
 | Escape | Clear measurement |
 | Placement offset dX/dY | Nudge component markers in real-time |
 
@@ -128,12 +130,11 @@ src/wgv/
 │   ├── placement.py    # Placement CSV parsing
 │   └── merge.py        # BOM + placement merge
 ├── render/
-│   ├── tiles.py        # Tile pyramid generation
-│   ├── cairo_backend.py # Gerber primitive → Cairo drawing
-│   └── colors.py       # Color definitions
+│   ├── extents.py      # Board-to-tile coordinate mapping
+│   └── primitives_export.py  # Gerber primitive → JSON serialization
 └── site/
     ├── generator.py    # Static site assembly
-    └── static/         # HTML/JS/CSS + vendored Leaflet
+    └── static/         # HTML/JS/CSS + vendored d3-zoom
 ```
 
 ## License

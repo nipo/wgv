@@ -12,13 +12,14 @@ html, body {
     color: #e0e0e0;
 }
 
-#map {
+#viewer {
     position: absolute;
     top: 0;
     left: 0;
     right: 0;
     bottom: 0;
     background: #2a2a2a;
+    overflow: hidden;
 }
 
 /* --- Bottom-left info stack --- */
@@ -44,6 +45,25 @@ html, body {
 
 #measure-info:empty {
     display: none;
+}
+
+/* --- Component popup --- */
+.popup {
+    position: absolute;
+    z-index: 2000;
+    background: #2a2a2a;
+    color: #e0e0e0;
+    border-radius: 6px;
+    padding: 10px 14px;
+    font-size: 13px;
+    line-height: 1.5;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.6);
+    pointer-events: none;
+    max-width: 250px;
+}
+
+.popup b {
+    color: #4a9af5;
 }
 
 /* --- Side panel --- */
@@ -168,51 +188,6 @@ html, body {
 .search-result .value {
     color: #999;
     margin-left: 6px;
-}
-
-/* --- Component popups --- */
-.leaflet-popup-content-wrapper {
-    background: #2a2a2a;
-    color: #e0e0e0;
-    border-radius: 6px;
-}
-
-.leaflet-popup-tip {
-    background: #2a2a2a;
-}
-
-.leaflet-popup-content {
-    margin: 10px 14px;
-    font-size: 13px;
-    line-height: 1.5;
-}
-
-.leaflet-popup-content b {
-    color: #4a9af5;
-}
-
-/* --- Tooltip styling --- */
-.leaflet-tooltip {
-    background: #333;
-    border: 1px solid #555;
-    color: #e0e0e0;
-    font-size: 12px;
-    padding: 2px 6px;
-}
-
-.leaflet-tooltip-top:before {
-    border-top-color: #555;
-}
-
-/* --- Flip: mirror tile images inside wrapper (avoids Leaflet inline transform) --- */
-#map.flipped .tile-img {
-    transform: scaleX(-1);
-}
-
-.tile-img {
-    width: 256px;
-    height: 256px;
-    display: block;
 }
 
 /* --- Panel toggle --- */

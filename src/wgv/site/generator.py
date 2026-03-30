@@ -8,8 +8,9 @@ import shutil
 from importlib import resources
 from pathlib import Path
 
-from wgv.gerber.layers import LAYER_COLOR, LAYER_DISPLAY_NAME, BoardLayer
-from wgv.render.tiles import TileExtents, render_layer_tiles
+from wgv.gerber.layers import BoardLayer
+from wgv.render.extents import TileExtents
+from wgv.render.primitives_export import PrimitiveSerializer
 
 logger = logging.getLogger(__name__)
 
@@ -47,24 +48,25 @@ def generate_site(
     # 1. Copy static assets
     _copy_static_assets(output_dir)
 
-    # 2. Render tiles for each layer
-    tiles_dir = output_dir / "tiles"
-    total_tiles = 0
+    # 2. Export primitives for each layer as JSON
+    data_dir = output_dir / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    layers_dir = data_dir / "layers"
+    layers_dir.mkdir(parents=True, exist_ok=True)
+
+    serializer = PrimitiveSerializer()
     for bl in layers:
         layer_id = _layer_id(bl)
-        layer_dir = tiles_dir / layer_id
-        n = render_layer_tiles(
-            bl, extents, layer_dir, zoom_min=zoom_min, zoom_max=zoom_max
-        )
-        total_tiles += n
-        logger.info("Layer %s: %d tiles", bl.display_name, n)
-
-    logger.info("Total tiles: %d", total_tiles)
+        layer_data = serializer.serialize_layer(bl)
+        (layers_dir / f"{layer_id}.json").write_text(json.dumps(layer_data))
+        logger.info("Layer %s: %d primitives", bl.display_name, len(layer_data["primitives"]))
 
     # 3. Generate board.json
     board_data = {
         "board_name": board_name,
         "generator": generator,
+        "origin_x": extents.origin_x,
+        "origin_y_top": extents.origin_y_top,
         "board_x": min_x - extents.origin_x,
         "board_y": extents.origin_y_top - max_y,  # Y flipped: tile Y=0 is gerber Y max
         "board_w": max_x - min_x,
@@ -81,16 +83,14 @@ def generate_site(
                 "side": bl.side.value,
                 "default_visible_top": bl.default_visible_top,
                 "default_visible_bottom": bl.default_visible_bottom,
+                "primitives_url": f"data/layers/{_layer_id(bl)}.json",
             }
             for bl in layers
         ],
     }
-    data_dir = output_dir / "data"
-    data_dir.mkdir(parents=True, exist_ok=True)
     (data_dir / "board.json").write_text(json.dumps(board_data, indent=2))
 
     # 4. Generate components.json (transform placement coords to tile space)
-    # Placement coords may use a different origin than gerber coords.
     off_x, off_y = placement_offset
     if components:
         transformed = []
@@ -116,17 +116,17 @@ def _layer_id(bl: BoardLayer) -> str:
 
 
 def _copy_static_assets(output_dir: Path) -> None:
-    """Copy HTML, JS, CSS, and Leaflet to the output directory."""
+    """Copy HTML, JS, CSS, and d3-zoom to the output directory."""
     static_src = resources.files("wgv.site") / "static"
     assets_dir = output_dir / "assets"
 
-    # Copy Leaflet
-    leaflet_dst = assets_dir / "leaflet"
-    leaflet_dst.mkdir(parents=True, exist_ok=True)
-    leaflet_src = static_src / "leaflet"
-    with resources.as_file(leaflet_src) as leaflet_path:
-        for f in leaflet_path.iterdir():
-            shutil.copy2(f, leaflet_dst / f.name)
+    # Copy d3 modules
+    d3_dst = assets_dir / "d3"
+    d3_dst.mkdir(parents=True, exist_ok=True)
+    d3_src = static_src / "d3"
+    with resources.as_file(d3_src) as d3_path:
+        for f in d3_path.iterdir():
+            shutil.copy2(f, d3_dst / f.name)
 
     # Copy viewer JS and CSS
     for filename in ("viewer.js", "viewer.css"):

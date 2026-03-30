@@ -4,16 +4,17 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>WGV — PCB Viewer</title>
-    <link rel="stylesheet" href="assets/leaflet/leaflet.css">
     <link rel="stylesheet" href="assets/viewer.css">
 </head>
 <body>
-    <div id="map"></div>
+    <div id="viewer"></div>
 
     <div id="info-stack">
         <div id="measure-info"></div>
         <div id="cursor-info"><span id="cursor-pos">--</span></div>
     </div>
+
+    <div id="popup" class="popup" style="display:none"></div>
 
     <button id="panel-toggle">✕</button>
 
@@ -55,7 +56,15 @@
         </div>
     </div>
 
-    <script src="assets/leaflet/leaflet.js"></script>
+    <script src="assets/d3/d3-dispatch.min.js"></script>
+    <script src="assets/d3/d3-selection.min.js"></script>
+    <script src="assets/d3/d3-color.min.js"></script>
+    <script src="assets/d3/d3-interpolate.min.js"></script>
+    <script src="assets/d3/d3-timer.min.js"></script>
+    <script src="assets/d3/d3-ease.min.js"></script>
+    <script src="assets/d3/d3-transition.min.js"></script>
+    <script src="assets/d3/d3-drag.min.js"></script>
+    <script src="assets/d3/d3-zoom.min.js"></script>
     <script src="assets/viewer.js"></script>
 </body>
 </html>

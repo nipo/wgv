@@ -194,7 +194,7 @@ class Board:
         """
         assert self._bounds is not None, "Cannot render a board with no geometry"
 
-        from wgv.render.tiles import TileExtents
+        from wgv.render.extents import TileExtents
         extents = TileExtents.from_bounds(self._bounds)
         if zoom_max is None:
             # Target: 0.5 mil = 0.0127 mm per pixel
