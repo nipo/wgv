@@ -144,6 +144,10 @@ class Viewer {
         this._measuringLive = false; // tracking mouse for live rubber-band
         this._measureLiveEnd = null;
 
+        // Shift+drag box zoom (screen pixels)
+        this._boxZoomStart = null;
+        this._boxZoomEnd = null;
+
         // Popup
         this._popupEl = document.getElementById("popup");
 
@@ -199,6 +203,12 @@ class Viewer {
 
         this._zoom = d3.zoom()
             .scaleExtent([minK, maxK])
+            .filter((event) => {
+                // Let shift+drag through to box-zoom, not d3-zoom
+                if (event.shiftKey && event.type === "mousedown") return false;
+                // Default d3-zoom filter: no ctrl (except wheel), no secondary button
+                return (!event.ctrlKey || event.type === "wheel") && !event.button;
+            })
             .on("zoom", (event) => {
                 this._transform = event.transform;
                 this.render();
@@ -217,8 +227,12 @@ class Viewer {
         this._canvas.addEventListener("click", (e) => this._onClick(e));
         this._canvas.addEventListener("mousemove", (e) => this._onMouseMove(e));
         this._canvas.addEventListener("mouseout", () => this._onMouseOut());
+        this._canvas.addEventListener("mousedown", (e) => this._onMouseDown(e));
         document.addEventListener("keydown", (e) => {
-            if (e.key === "Escape") this._clearMeasure();
+            if (e.key === "Escape") {
+                this._clearMeasure();
+                this._cancelBoxZoom();
+            }
         });
     }
 
@@ -377,6 +391,9 @@ class Viewer {
 
         // Measurement overlay
         this._renderMeasurement(ctx, dpr);
+
+        // Box zoom overlay
+        this._renderBoxZoom(ctx, dpr);
 
         // Board outline (debug)
         this._renderBoardOutline(ctx, dpr);
@@ -627,6 +644,94 @@ class Viewer {
         this._measureLiveEnd = null;
         document.getElementById("measure-info").textContent = "";
         this.render();
+    }
+
+    // --- Shift+drag box zoom ---
+
+    _onMouseDown(e) {
+        if (!e.shiftKey || e.button !== 0) return;
+        e.preventDefault();
+        this._boxZoomStart = [e.offsetX, e.offsetY];
+        this._boxZoomEnd = [e.offsetX, e.offsetY];
+
+        const onMove = (ev) => {
+            this._boxZoomEnd = [ev.offsetX, ev.offsetY];
+            this.render();
+        };
+        const onUp = (ev) => {
+            this._canvas.removeEventListener("mousemove", onMove);
+            document.removeEventListener("mouseup", onUp);
+            this._finishBoxZoom();
+        };
+        this._canvas.addEventListener("mousemove", onMove);
+        document.addEventListener("mouseup", onUp);
+        this.render();
+    }
+
+    _finishBoxZoom() {
+        const s = this._boxZoomStart;
+        const e = this._boxZoomEnd;
+        this._boxZoomStart = null;
+        this._boxZoomEnd = null;
+
+        if (!s || !e) return;
+        const dx = Math.abs(e[0] - s[0]);
+        const dy = Math.abs(e[1] - s[1]);
+        if (dx < 5 && dy < 5) { this.render(); return; } // too small, ignore
+
+        // Convert screen corners to gerber coords
+        const [gx1, gy1] = this.screenToGerber(s[0], s[1]);
+        const [gx2, gy2] = this.screenToGerber(e[0], e[1]);
+        const gMinX = Math.min(gx1, gx2);
+        const gMaxX = Math.max(gx1, gx2);
+        const gMinY = Math.min(gy1, gy2);
+        const gMaxY = Math.max(gy1, gy2);
+
+        this._zoomToRect(gMinX, gMinY, gMaxX, gMaxY);
+    }
+
+    _cancelBoxZoom() {
+        this._boxZoomStart = null;
+        this._boxZoomEnd = null;
+        this.render();
+    }
+
+    _zoomToRect(gMinX, gMinY, gMaxX, gMaxY) {
+        const padFrac = 0.05;
+        const pw = (gMaxX - gMinX) * (1 + 2 * padFrac);
+        const ph = (gMaxY - gMinY) * (1 + 2 * padFrac);
+
+        const [minK, maxK] = this._zoom.scaleExtent();
+        const k = Math.max(minK, Math.min(maxK,
+            Math.min(this._w / pw, this._h / ph)));
+
+        const cx = (gMinX + gMaxX) / 2;
+        const cy = (gMinY + gMaxY) / 2;
+        const tx = this._flipped
+            ? this._w / 2 + k * cx - k * 2 * this._boardCenterGX
+            : this._w / 2 - k * cx;
+        const ty = this._h / 2 + k * cy;
+
+        const t = d3.zoomIdentity.translate(tx, ty).scale(k);
+        this._d3canvas.transition().duration(300).call(this._zoom.transform, t);
+    }
+
+    _renderBoxZoom(ctx, dpr) {
+        if (!this._boxZoomStart || !this._boxZoomEnd) return;
+        const [sx1, sy1] = this._boxZoomStart;
+        const [sx2, sy2] = this._boxZoomEnd;
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.strokeStyle = "#4a9af5";
+        ctx.lineWidth = 2 * dpr;
+        ctx.setLineDash([6 * dpr, 4 * dpr]);
+        ctx.fillStyle = "rgba(74, 154, 245, 0.1)";
+        const x = Math.min(sx1, sx2) * dpr;
+        const y = Math.min(sy1, sy2) * dpr;
+        const w = Math.abs(sx2 - sx1) * dpr;
+        const h = Math.abs(sy2 - sy1) * dpr;
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeRect(x, y, w, h);
+        ctx.setLineDash([]);
     }
 
     _findComponentAt(sx, sy) {
