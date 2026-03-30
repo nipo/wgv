@@ -8,6 +8,8 @@ import shutil
 from importlib import resources
 from pathlib import Path
 
+import cbor2
+
 from wgv.gerber.layers import BoardLayer
 from wgv.render.extents import TileExtents
 from wgv.render.primitives_export import PrimitiveSerializer
@@ -58,7 +60,7 @@ def generate_site(
     for bl in layers:
         layer_id = _layer_id(bl)
         layer_data = serializer.serialize_layer(bl)
-        (layers_dir / f"{layer_id}.json").write_text(json.dumps(layer_data))
+        (layers_dir / f"{layer_id}.cbor").write_bytes(cbor2.dumps(layer_data))
         logger.info("Layer %s: %d primitives", bl.display_name, len(layer_data["primitives"]))
 
     # 3. Generate board.json
@@ -83,7 +85,7 @@ def generate_site(
                 "side": bl.side.value,
                 "default_visible_top": bl.default_visible_top,
                 "default_visible_bottom": bl.default_visible_bottom,
-                "primitives_url": f"data/layers/{_layer_id(bl)}.json",
+                "primitives_url": f"data/layers/{_layer_id(bl)}.cbor",
             }
             for bl in layers
         ],
@@ -128,8 +130,8 @@ def _copy_static_assets(output_dir: Path) -> None:
         for f in d3_path.iterdir():
             shutil.copy2(f, d3_dst / f.name)
 
-    # Copy viewer JS and CSS
-    for filename in ("viewer.js", "viewer.css"):
+    # Copy viewer JS, CSS, and CBOR decoder
+    for filename in ("viewer.js", "viewer.css", "cbor.min.js"):
         src_file = static_src / filename
         with resources.as_file(src_file) as p:
             shutil.copy2(p, assets_dir / filename)

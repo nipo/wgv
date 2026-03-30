@@ -34,10 +34,10 @@ class GerberRenderer {
     }
 
     _rect(ctx, d) {
-        const [x, y, w, h, rot] = d;
+        const [x, y, w, h, rot_mrad] = d;
         ctx.save();
         ctx.translate(x, y);
-        if (rot) ctx.rotate(rot);
+        if (rot_mrad) ctx.rotate(rot_mrad / 1000);
         ctx.fillRect(-w / 2, -h / 2, w, h);
         ctx.restore();
     }
@@ -287,10 +287,11 @@ class Viewer {
         this._layers.push(entry);
         this._layers.sort((a, b) => a.zOrder - b.zOrder);
 
-        // Load primitives async
+        // Load primitives async (CBOR binary format)
         fetch(layerDef.primitives_url)
-            .then(r => r.json())
-            .then(data => {
+            .then(r => r.arrayBuffer())
+            .then(buf => {
+                const data = CBOR.decode(buf);
                 entry.primitives = data.primitives;
                 entry.bounds = data.bounds;
                 if (entry.visible) this.render();
@@ -348,21 +349,25 @@ class Viewer {
         ctx.clearRect(0, 0, w, h);
 
         const t = this._transform;
+        // k/tx/ty are in mm-to-screen-pixel space (with dpr)
         const k = t.k * dpr;
         const tx = t.x * dpr;
         const ty = t.y * dpr;
 
-        // Viewport in gerber coords for culling
+        // Viewport in primitive integer units (0.1µm) for culling
+        const U = 10000; // units per mm
         const [vpMinGX, vpMaxGY] = this.screenToGerber(0, 0);
         const [vpMaxGX, vpMinGY] = this.screenToGerber(this._w, this._h);
-        const vpMinX = Math.min(vpMinGX, vpMaxGX);
-        const vpMaxX = Math.max(vpMinGX, vpMaxGX);
-        const minPxSize = 0.5 / k; // LOD threshold in gerber mm
+        const vpMinXu = Math.min(vpMinGX, vpMaxGX) * U;
+        const vpMaxXu = Math.max(vpMinGX, vpMaxGX) * U;
+        const vpMinYu = vpMinGY * U;
+        const vpMaxYu = vpMaxGY * U;
+        const minPxSizeU = 0.5 / k * U; // LOD threshold in integer units
 
         // Draw each visible layer
         for (const layer of this._layers) {
             if (!layer.visible || !layer.primitives) continue;
-            this._renderLayer(layer, k, tx, ty, vpMinX, vpMaxX, vpMinGY, vpMaxGY, minPxSize);
+            this._renderLayer(layer, k, tx, ty, vpMinXu, vpMaxXu, vpMinYu, vpMaxYu, minPxSizeU);
         }
 
         // Components
@@ -377,7 +382,7 @@ class Viewer {
         this._renderBoardOutline(ctx, dpr);
     }
 
-    _renderLayer(layer, k, tx, ty, vpMinX, vpMaxX, vpMinY, vpMaxY, minPxSize) {
+    _renderLayer(layer, k, tx, ty, vpMinXu, vpMaxXu, vpMinYu, vpMaxYu, minPxSizeU) {
         // Each layer renders on an offscreen canvas for polarity isolation,
         // then composites onto the main canvas.
         const w = this._canvas.width;
@@ -386,12 +391,14 @@ class Viewer {
         const offscreen = new OffscreenCanvas(w, h);
         const octx = offscreen.getContext("2d");
 
-        // Set gerber→screen transform on offscreen context
+        // Primitives are in integer 0.1µm units; transform includes /10000 to mm
+        const U = 10000;
+        const ku = k / U; // screen pixels per integer unit
         if (this._flipped) {
-            octx.setTransform(-k, 0, 0, -k,
+            octx.setTransform(-ku, 0, 0, -ku,
                 k * 2 * this._boardCenterGX + tx, ty);
         } else {
-            octx.setTransform(k, 0, 0, -k, tx, ty);
+            octx.setTransform(ku, 0, 0, -ku, tx, ty);
         }
 
         const [r, g, b, a] = layer.color;
@@ -400,9 +407,9 @@ class Viewer {
         for (const prim of layer.primitives) {
             if (prim.b) {
                 const [bx0, by0, bx1, by1] = prim.b;
-                if (bx1 < vpMinX || bx0 > vpMaxX ||
-                    by1 < vpMinY || by0 > vpMaxY) continue;
-                if ((bx1 - bx0) < minPxSize && (by1 - by0) < minPxSize) continue;
+                if (bx1 < vpMinXu || bx0 > vpMaxXu ||
+                    by1 < vpMinYu || by0 > vpMaxYu) continue;
+                if ((bx1 - bx0) < minPxSizeU && (by1 - by0) < minPxSizeU) continue;
             }
 
             if (prim.p === 0) {

@@ -1,9 +1,12 @@
-"""Export gerbonara primitives to compact JSON for client-side rendering."""
+"""Export gerbonara primitives to dicts for CBOR serialization.
+
+All coordinates are encoded as integers in units of 0.1 µm (10⁻⁷ m).
+The JS viewer divides by 10000 to recover mm.
+"""
 
 from __future__ import annotations
 
 import logging
-import math
 
 import gerbonara.graphic_primitives as gp
 from gerbonara.utils import MM
@@ -12,29 +15,35 @@ from wgv.gerber.layers import BoardLayer
 
 logger = logging.getLogger(__name__)
 
-R = 4  # decimal places for coordinate rounding
+# 1 mm = 10000 units (0.1 µm per unit)
+UNITS_PER_MM = 10000
+
+
+def _i(mm: float) -> int:
+    """Convert mm to integer 0.1µm units."""
+    return round(mm * UNITS_PER_MM)
 
 
 class PrimitiveSerializer:
-    """Serialize gerbonara graphic primitives to compact JSON dicts.
+    """Serialize gerbonara graphic primitives to compact integer dicts.
+
+    All coordinates are in 0.1µm units (divide by 10000 to get mm).
 
     Output format per primitive::
 
         {"t": "C", "d": [x, y, r], "b": [x0, y0, x1, y1]}
-        {"t": "R", "d": [x, y, w, h, rotation]}
+        {"t": "R", "d": [x, y, w, h, rotation_mrad]}
         {"t": "L", "d": [x1, y1, x2, y2, width]}
         {"t": "A", "d": [x1, y1, x2, y2, cx, cy, cw, width]}
         {"t": "P", "d": [[x0,y0,x1,y1,...], [null, [cw,cx,cy], ...]]}
 
     ``p`` field (polarity) is only included when clear (``"p": 0``).
     ``b`` field (bounding box) is omitted when unavailable.
+    Rotation is in milliradians (integer).
     """
 
     def serialize_layer(self, layer: BoardLayer) -> dict:
-        """Convert all primitives in a layer to the export format.
-
-        Returns a dict with ``primitives`` list and ``bounds``.
-        """
+        """Convert all primitives in a layer to the export format."""
         primitives = []
         for obj in layer.source_file.objects:
             for prim in obj.to_primitives(unit=MM):
@@ -42,8 +51,7 @@ class PrimitiveSerializer:
 
         bbox = layer.source_file.bounding_box(unit=MM)
         bounds = (
-            [round(bbox[0][0], R), round(bbox[0][1], R),
-             round(bbox[1][0], R), round(bbox[1][1], R)]
+            [_i(bbox[0][0]), _i(bbox[0][1]), _i(bbox[1][0]), _i(bbox[1][1])]
             if bbox is not None else None
         )
 
@@ -73,47 +81,38 @@ class PrimitiveSerializer:
         bbox = prim.bounding_box()
         if bbox is not None:
             (x0, y0), (x1, y1) = bbox
-            result["b"] = [round(x0, R), round(y0, R),
-                           round(x1, R), round(y1, R)]
+            result["b"] = [_i(x0), _i(y0), _i(x1), _i(y1)]
 
         return result
 
     def _serialize_circle(self, c: gp.Circle) -> dict:
-        return {"t": "C", "d": [round(c.x, R), round(c.y, R), round(c.r, R)]}
+        return {"t": "C", "d": [_i(c.x), _i(c.y), _i(c.r)]}
 
     def _serialize_rectangle(self, r: gp.Rectangle) -> dict:
         return {"t": "R", "d": [
-            round(r.x, R), round(r.y, R),
-            round(r.w, R), round(r.h, R),
-            round(r.rotation, R),
+            _i(r.x), _i(r.y), _i(r.w), _i(r.h),
+            round(r.rotation * 1000),  # milliradians
         ]}
 
     def _serialize_line(self, line: gp.Line) -> dict:
         return {"t": "L", "d": [
-            round(line.x1, R), round(line.y1, R),
-            round(line.x2, R), round(line.y2, R),
-            round(line.width, R),
+            _i(line.x1), _i(line.y1), _i(line.x2), _i(line.y2),
+            _i(line.width),
         ]}
 
     def _serialize_arc(self, arc: gp.Arc) -> dict:
         return {"t": "A", "d": [
-            round(arc.x1, R), round(arc.y1, R),
-            round(arc.x2, R), round(arc.y2, R),
-            round(arc.cx, R), round(arc.cy, R),
-            1 if arc.clockwise else 0,
-            round(arc.width, R),
+            _i(arc.x1), _i(arc.y1), _i(arc.x2), _i(arc.y2),
+            _i(arc.cx), _i(arc.cy), 1 if arc.clockwise else 0,
+            _i(arc.width),
         ]}
 
     def _serialize_arcpoly(self, poly: gp.ArcPoly) -> dict:
-        # Flat array of outline coordinates: [x0, y0, x1, y1, ...]
         outline_flat = []
         for x, y in poly.outline:
-            outline_flat.append(round(x, R))
-            outline_flat.append(round(y, R))
+            outline_flat.append(_i(x))
+            outline_flat.append(_i(y))
 
-        # Arc centers list, one per segment (len(outline) - 1, plus
-        # closing segment if arc_centers extends that far).
-        # null for straight segments, [cw, cx, cy] for arcs.
         arcs = []
         if poly.arc_centers:
             for entry in poly.arc_centers:
@@ -121,10 +120,6 @@ class PrimitiveSerializer:
                     arcs.append(None)
                 else:
                     cw, (cx, cy) = entry
-                    arcs.append([
-                        1 if cw else 0,
-                        round(cx, R),
-                        round(cy, R),
-                    ])
+                    arcs.append([1 if cw else 0, _i(cx), _i(cy)])
 
         return {"t": "P", "d": [outline_flat, arcs]}
