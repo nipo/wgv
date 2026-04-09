@@ -6,12 +6,31 @@ build-backend = "hatchling.build"
 name = "wgv"
 version = "0.1.0"
 description = "Web Gerber Viewer — generate static PCB viewer sites from Gerber files"
+readme = "README.md"
+license = "MIT"
 requires-python = ">=3.13"
+authors = [
+    { name = "Nicolas Pouillon" },
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Manufacturing",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)",
+]
 dependencies = [
     "gerbonara>=1.6",
     "click>=8.0",
     "cbor2>=5.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/nipo/wgv"
+Source = "https://github.com/nipo/wgv"
+Issues = "https://github.com/nipo/wgv/issues"
 
 [project.optional-dependencies]
 dev = [
