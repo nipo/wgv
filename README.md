@@ -1,5 +1,7 @@
 # WGV — Web Gerber Viewer
 
+[![PyPI](https://img.shields.io/pypi/v/wgv)](https://pypi.org/project/wgv/)
+
 Generate fully static, interactive PCB viewer website from Gerber
 manufacturing files. Open the result in any browser, no dynamic server
 required.
@@ -39,7 +41,7 @@ Requires Python 3.13+. No native dependencies — rendering is done
 client-side in the browser.
 
 ```sh
-pip install -e ".[dev]"
+pip install wgv
 ```
 
 ## Usage
