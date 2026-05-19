@@ -210,6 +210,47 @@ html, body {
     background: #3a3a3a;
 }
 
+/* --- Nets --- */
+#nets-section {
+    margin-top: 12px;
+    border-top: 1px solid #444;
+    padding-top: 12px;
+}
+
+#nets-status {
+    font-size: 12px;
+    color: #999;
+    margin-bottom: 6px;
+}
+
+#nets-solo-label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    margin-bottom: 6px;
+    cursor: pointer;
+}
+
+#nets-clear {
+    padding: 3px 8px;
+    border: 1px solid #555;
+    border-radius: 3px;
+    background: #333;
+    color: #ccc;
+    cursor: pointer;
+    font-size: 12px;
+}
+
+#nets-clear:disabled {
+    color: #555;
+    cursor: default;
+}
+
+#nets-clear:not(:disabled):hover {
+    background: #444;
+}
+
 /* --- Placement offset controls --- */
 #offset-section {
     margin-top: 12px;

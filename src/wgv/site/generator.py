@@ -11,6 +11,7 @@ from pathlib import Path
 import cbor2
 
 from wgv.gerber.layers import BoardLayer
+from wgv.net import NetTracer
 from wgv.render.extents import TileExtents
 from wgv.render.primitives_export import PrimitiveSerializer
 
@@ -56,10 +57,14 @@ def generate_site(
     layers_dir = data_dir / "layers"
     layers_dir.mkdir(parents=True, exist_ok=True)
 
+    tracer = NetTracer(layers)
+    tracer.trace()
+
     serializer = PrimitiveSerializer()
     for bl in layers:
         layer_id = _layer_id(bl)
-        layer_data = serializer.serialize_layer(bl)
+        net_ids = tracer.net_ids_for(bl)
+        layer_data = serializer.serialize_layer(bl, net_ids=net_ids)
         (layers_dir / f"{layer_id}.cbor").write_bytes(cbor2.dumps(layer_data))
         logger.info("Layer %s: %d primitives", bl.display_name, len(layer_data["primitives"]))
 
@@ -83,6 +88,7 @@ def generate_site(
                 "color": list(bl.color),
                 "z_order": bl.z_order,
                 "side": bl.side.value,
+                "is_copper": _is_copper(bl),
                 "default_visible_top": bl.default_visible_top,
                 "default_visible_bottom": bl.default_visible_bottom,
                 "primitives_url": f"data/layers/{_layer_id(bl)}.cbor",
@@ -115,6 +121,11 @@ def generate_site(
 def _layer_id(bl: BoardLayer) -> str:
     """Generate a filesystem-safe layer ID."""
     return bl.layer_type.name
+
+
+def _is_copper(bl: BoardLayer) -> bool:
+    v = bl.layer_type.value
+    return isinstance(v, tuple) and v[1] == "copper"
 
 
 def _copy_static_assets(output_dir: Path) -> None:

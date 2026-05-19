@@ -25,6 +25,7 @@ dependencies = [
     "gerbonara>=1.6",
     "click>=8.0",
     "cbor2>=5.0",
+    "shapely>=2.0",
 ]
 
 [project.urls]

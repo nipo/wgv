@@ -39,15 +39,30 @@ class PrimitiveSerializer:
 
     ``p`` field (polarity) is only included when clear (``"p": 0``).
     ``b`` field (bounding box) is omitted when unavailable.
+    ``n`` field (net id) is only included when provided (copper layers).
     Rotation is in milliradians (integer).
     """
 
-    def serialize_layer(self, layer: BoardLayer) -> dict:
-        """Convert all primitives in a layer to the export format."""
+    def serialize_layer(
+        self,
+        layer: BoardLayer,
+        net_ids: list[int] | None = None,
+    ) -> dict:
+        """Convert all primitives in a layer to the export format.
+
+        ``net_ids`` is optional. When provided, it must be a list with one
+        entry per primitive (in iteration order). Each non-zero entry is
+        emitted as the primitive's ``n`` field.
+        """
         primitives = []
+        i = 0
         for obj in layer.source_file.objects:
             for prim in obj.to_primitives(unit=MM):
-                primitives.append(self._serialize_primitive(prim))
+                d = self._serialize_primitive(prim)
+                if net_ids is not None and i < len(net_ids) and net_ids[i] > 0:
+                    d["n"] = net_ids[i]
+                primitives.append(d)
+                i += 1
 
         bbox = layer.source_file.bounding_box(unit=MM)
         bounds = (

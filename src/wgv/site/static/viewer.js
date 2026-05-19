@@ -16,6 +16,121 @@ try {
 // GerberRenderer — draws primitives onto a canvas 2D context
 // ============================================================
 
+// ============================================================
+// HitTester — point-in-shape tests on primitives in integer 0.1µm units
+// ============================================================
+
+class HitTester {
+    /** Test whether (px, py) is inside primitive `prim`. tol is in same units. */
+    hits(prim, px, py, tol) {
+        switch (prim.t) {
+            case "C": return this._circle(prim.d, px, py, tol);
+            case "R": return this._rect(prim.d, px, py, tol);
+            case "L": return this._line(prim.d, px, py, tol);
+            case "A": return this._arc(prim.d, px, py, tol);
+            case "P": return this._poly(prim.d, px, py);
+        }
+        return false;
+    }
+
+    _circle(d, px, py, tol) {
+        const [cx, cy, r] = d;
+        const dx = px - cx, dy = py - cy;
+        const reach = r + tol;
+        return dx*dx + dy*dy <= reach * reach;
+    }
+
+    _rect(d, px, py, tol) {
+        const [x, y, w, h, rot_mrad] = d;
+        let lx = px - x, ly = py - y;
+        if (rot_mrad) {
+            const a = -rot_mrad / 1000;
+            const c = Math.cos(a), s = Math.sin(a);
+            const rx = lx * c - ly * s;
+            const ry = lx * s + ly * c;
+            lx = rx; ly = ry;
+        }
+        return Math.abs(lx) <= w / 2 + tol && Math.abs(ly) <= h / 2 + tol;
+    }
+
+    _line(d, px, py, tol) {
+        const [x1, y1, x2, y2, width] = d;
+        const dist2 = this._segDist2(px, py, x1, y1, x2, y2);
+        const reach = width / 2 + tol;
+        return dist2 <= reach * reach;
+    }
+
+    _segDist2(px, py, x1, y1, x2, y2) {
+        const dx = x2 - x1, dy = y2 - y1;
+        const len2 = dx*dx + dy*dy;
+        if (len2 === 0) {
+            const ex = px - x1, ey = py - y1;
+            return ex*ex + ey*ey;
+        }
+        let t = ((px - x1) * dx + (py - y1) * dy) / len2;
+        t = Math.max(0, Math.min(1, t));
+        const qx = x1 + t * dx, qy = y1 + t * dy;
+        const ex = px - qx, ey = py - qy;
+        return ex*ex + ey*ey;
+    }
+
+    _arc(d, px, py, tol) {
+        const [x1, y1, x2, y2, cx, cy, cw, width] = d;
+        const r = Math.hypot(x1 - cx, y1 - cy);
+        if (r < 1) return false;
+        const dx = px - cx, dy = py - cy;
+        const dist = Math.hypot(dx, dy);
+        const half = width / 2 + tol;
+        // Endcap caps
+        if (Math.hypot(px - x1, py - y1) <= half) return true;
+        if (Math.hypot(px - x2, py - y2) <= half) return true;
+        // Annulus band
+        if (Math.abs(dist - r) > half) return false;
+        // Angle within sweep
+        const a = Math.atan2(dy, dx);
+        const a1 = Math.atan2(y1 - cy, x1 - cx);
+        const a2 = Math.atan2(y2 - cy, x2 - cx);
+        return this._angleInSweep(a, a1, a2, cw === 1);
+    }
+
+    _angleInSweep(a, a1, a2, clockwise) {
+        // Y-flip in canvas inverts CW/CCW interpretation. Gerber clockwise
+        // means screen-counter-clockwise here, matching ctx.arc semantics.
+        const TAU = 2 * Math.PI;
+        let sweep;
+        if (clockwise) {
+            sweep = (a2 - a1 + TAU) % TAU;
+            const d = (a - a1 + TAU) % TAU;
+            return d <= sweep;
+        } else {
+            sweep = (a1 - a2 + TAU) % TAU;
+            const d = (a1 - a + TAU) % TAU;
+            return d <= sweep;
+        }
+    }
+
+    _poly(d, px, py) {
+        // Ray cast on the outline (arcs ignored — flattened polygon is
+        // close enough for click targets).
+        const [flat, _arcs] = d;
+        const n = flat.length / 2;
+        if (n < 3) return false;
+        let inside = false;
+        for (let i = 0, j = n - 1; i < n; j = i++) {
+            const xi = flat[i*2], yi = flat[i*2+1];
+            const xj = flat[j*2], yj = flat[j*2+1];
+            const intersect = ((yi > py) !== (yj > py)) &&
+                (px < (xj - xi) * (py - yi) / (yj - yi || 1e-9) + xi);
+            if (intersect) inside = !inside;
+        }
+        return inside;
+    }
+}
+
+// ============================================================
+// GerberRenderer — draws primitives onto a canvas 2D context
+// ============================================================
+
 class GerberRenderer {
     drawPrimitive(ctx, prim) {
         switch (prim.t) {
@@ -103,6 +218,7 @@ class Viewer {
     constructor(container) {
         this._container = container;
         this._renderer = new GerberRenderer();
+        this._hitTester = new HitTester();
 
         // Canvas — draggable=false prevents the browser from hijacking
         // mousedown→mousemove as a native image drag gesture.
@@ -147,6 +263,12 @@ class Viewer {
         // Shift+drag box zoom (screen pixels)
         this._boxZoomStart = null;
         this._boxZoomEnd = null;
+        this._boxZoomMoved = false;
+
+        // Net highlighting
+        this._selectedNets = new Set();
+        this._soloMode = false;
+        this._onSelectionChanged = null; // hook for UI
 
         // Popup
         this._popupEl = document.getElementById("popup");
@@ -232,6 +354,7 @@ class Viewer {
             if (e.key === "Escape") {
                 this._clearMeasure();
                 this._cancelBoxZoom();
+                this.clearSelectedNets();
             }
             if (e.key === "Home") {
                 this._fitBoard(true);
@@ -283,6 +406,7 @@ class Viewer {
             id: layerDef.id,
             color: layerDef.color,
             zOrder: layerDef.z_order,
+            isCopper: !!layerDef.is_copper,
             visible: false,
             primitives: null,
             bounds: null,
@@ -409,6 +533,11 @@ class Viewer {
 
         const [r, g, b, a] = layer.color;
         const colorStr = `rgba(${r},${g},${b},${a / 255})`;
+        const dimColorStr = `rgba(${r},${g},${b},${(a / 255) * 0.12})`;
+
+        const selectionActive = layer.isCopper && this._selectedNets.size > 0;
+        const solo = this._soloMode;
+        const selected = this._selectedNets;
 
         for (const prim of layer.primitives) {
             if (prim.b) {
@@ -418,14 +547,21 @@ class Viewer {
                 if ((bx1 - bx0) < minPxSizeU && (by1 - by0) < minPxSizeU) continue;
             }
 
+            let isSelected = true;
+            if (selectionActive) {
+                isSelected = prim.n !== undefined && selected.has(prim.n);
+                if (!isSelected && solo) continue;
+            }
+
             if (prim.p === 0) {
                 octx.globalCompositeOperation = "destination-out";
                 octx.fillStyle = "black";
                 octx.strokeStyle = "black";
             } else {
                 octx.globalCompositeOperation = "source-over";
-                octx.fillStyle = colorStr;
-                octx.strokeStyle = colorStr;
+                const cs = (selectionActive && !isSelected) ? dimColorStr : colorStr;
+                octx.fillStyle = cs;
+                octx.strokeStyle = cs;
             }
 
             this._renderer.drawPrimitive(octx, prim);
@@ -434,6 +570,68 @@ class Viewer {
         // Composite offscreen onto main canvas
         this._ctx.setTransform(1, 0, 0, 1, 0, 0);
         this._ctx.drawImage(offscreen, 0, 0);
+    }
+
+    // --- Net selection ---
+
+    setSoloMode(on) {
+        this._soloMode = !!on;
+        this.render();
+    }
+
+    clearSelectedNets() {
+        if (this._selectedNets.size === 0) return;
+        this._selectedNets.clear();
+        if (this._onSelectionChanged) this._onSelectionChanged();
+        this.render();
+    }
+
+    toggleNet(net) {
+        if (this._selectedNets.has(net)) this._selectedNets.delete(net);
+        else this._selectedNets.add(net);
+        if (this._onSelectionChanged) this._onSelectionChanged();
+        this.render();
+    }
+
+    selectOnlyNet(net) {
+        this._selectedNets.clear();
+        this._selectedNets.add(net);
+        if (this._onSelectionChanged) this._onSelectionChanged();
+        this.render();
+    }
+
+    get selectedNets() { return this._selectedNets; }
+
+    /**
+     * Hit-test for a copper net at screen point (sx, sy). Returns the net id
+     * of the topmost matching primitive, or null. Hidden layers are skipped.
+     */
+    netAt(sx, sy) {
+        // Click position in gerber mm, then to integer 0.1µm units.
+        const [gx, gy] = this.screenToGerber(sx, sy);
+        const U = 10000;
+        const px = gx * U;
+        const py = gy * U;
+        // Hit tolerance: ~3 px in screen space, converted to primitive units.
+        const tol = 3 / this._transform.k * U;
+
+        // Iterate visible copper layers in reverse z-order (topmost first).
+        for (let i = this._layers.length - 1; i >= 0; i--) {
+            const layer = this._layers[i];
+            if (!layer.visible || !layer.isCopper || !layer.primitives) continue;
+            for (const prim of layer.primitives) {
+                if (prim.n === undefined) continue;
+                if (prim.b) {
+                    const [bx0, by0, bx1, by1] = prim.b;
+                    if (px < bx0 - tol || px > bx1 + tol ||
+                        py < by0 - tol || py > by1 + tol) continue;
+                }
+                if (this._hitTester.hits(prim, px, py, tol)) {
+                    return prim.n;
+                }
+            }
+        }
+        return null;
     }
 
     _renderComponents(ctx, dpr) {
@@ -574,16 +772,40 @@ class Viewer {
             return;
         }
 
+        // Shift+click: net selection toggle. The shift-mousedown path
+        // already preventDefaulted; if no drag happened, browser still
+        // fires this click event.
+        if (e.shiftKey) {
+            if (this._boxZoomMoved) {
+                this._boxZoomMoved = false;
+                return;
+            }
+            const net = this.netAt(e.offsetX, e.offsetY);
+            if (net !== null) this.toggleNet(net);
+            return;
+        }
+
         const comp = this._findComponentAt(e.offsetX, e.offsetY);
         if (comp) {
             this._highlightRef = comp.ref;
             this._showPopup(comp, e.offsetX, e.offsetY);
             this.render();
-        } else {
-            this._highlightRef = null;
-            this._hidePopup();
-            this.render();
+            return;
         }
+
+        this._highlightRef = null;
+        this._hidePopup();
+
+        // No component under click — try net selection (replace mode).
+        const net = this.netAt(e.offsetX, e.offsetY);
+        if (net !== null) {
+            this.selectOnlyNet(net);
+            return;
+        }
+
+        // Empty click: clear net selection.
+        this.clearSelectedNets();
+        this.render();
     }
 
     _onRightClick(e) {
@@ -642,9 +864,15 @@ class Viewer {
         e.preventDefault();
         this._boxZoomStart = [e.offsetX, e.offsetY];
         this._boxZoomEnd = [e.offsetX, e.offsetY];
+        this._boxZoomMoved = false;
 
         const onMove = (ev) => {
             this._boxZoomEnd = [ev.offsetX, ev.offsetY];
+            const s = this._boxZoomStart;
+            if (s && (Math.abs(ev.offsetX - s[0]) >= 5 ||
+                      Math.abs(ev.offsetY - s[1]) >= 5)) {
+                this._boxZoomMoved = true;
+            }
             this.render();
         };
         const onUp = (ev) => {
@@ -666,7 +894,12 @@ class Viewer {
         if (!s || !e) return;
         const dx = Math.abs(e[0] - s[0]);
         const dy = Math.abs(e[1] - s[1]);
-        if (dx < 5 && dy < 5) { this.render(); return; } // too small, ignore
+        if (dx < 5 && dy < 5) {
+            // No drag — let the subsequent click event handle shift+click
+            // for net selection. _boxZoomMoved stays false.
+            this.render();
+            return;
+        }
 
         // Convert screen corners to gerber coords
         const [gx1, gy1] = this.screenToGerber(s[0], s[1]);
@@ -910,6 +1143,33 @@ function focusComponent(ref) {
     searchInput.value = "";
     searchResults.innerHTML = "";
 }
+
+// --- Nets ---
+const netsStatus = document.getElementById("nets-status");
+const netsSolo = document.getElementById("nets-solo");
+const netsClear = document.getElementById("nets-clear");
+
+function refreshNetsUi() {
+    const n = viewer.selectedNets.size;
+    if (n === 0) {
+        netsStatus.textContent = "Click a trace to highlight its net. Shift-click to add.";
+        netsClear.disabled = true;
+    } else if (n === 1) {
+        const [only] = viewer.selectedNets;
+        netsStatus.textContent = `1 net selected (#${only}).`;
+        netsClear.disabled = false;
+    } else {
+        netsStatus.textContent = `${n} nets selected.`;
+        netsClear.disabled = false;
+    }
+}
+viewer._onSelectionChanged = refreshNetsUi;
+refreshNetsUi();
+
+netsSolo.addEventListener("change", function() {
+    viewer.setSoloMode(this.checked);
+});
+netsClear.addEventListener("click", () => viewer.clearSelectedNets());
 
 // --- Board info ---
 const boardInfo = document.getElementById("board-info");
