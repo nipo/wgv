@@ -9,11 +9,11 @@ from __future__ import annotations
 
 import logging
 
-import gerbonara.graphic_primitives as gp
 from gerbonara.utils import MM
+from shapely.geometry import Point
 from shapely.strtree import STRtree
 
-from wgv.gerber.layers import BoardLayer, LayerType
+from wgv.gerber.layers import LAYER_SIDE, BoardLayer, LayerType, Side
 from wgv.net.geometry import PrimitiveToShape
 
 logger = logging.getLogger(__name__)
@@ -49,6 +49,17 @@ class _UnionFind:
             self._rank[ra] += 1
 
 
+class _LayerIndex:
+    """Spatial index for a single copper layer's primitive polygons."""
+
+    __slots__ = ("tree", "shapes", "uf_indices")
+
+    def __init__(self, tree: STRtree, shapes: list, uf_indices: list[int]) -> None:
+        self.tree = tree
+        self.shapes = shapes
+        self.uf_indices = uf_indices
+
+
 class NetTracer:
     """Compute net IDs for every copper primitive across all copper layers.
 
@@ -57,24 +68,29 @@ class NetTracer:
         tracer = NetTracer(layers)
         tracer.trace()
         net_ids = tracer.net_ids_for(layer)  # list[int], same order as primitives
+        net = tracer.find_net_at(x_mm, y_mm)  # int | None
     """
 
     def __init__(self, layers: list[BoardLayer]) -> None:
         self._layers = layers
         self._converter = PrimitiveToShape()
 
-        # Per copper layer: list of (polygon, uf_index). Index in the list
-        # matches the primitive index from PrimitiveSerializer's iteration.
+        # Per copper layer: list of _Entry. Index matches PrimitiveSerializer order.
         self._copper: dict[LayerType, list[_Entry]] = {}
         # Drill holes (shapely polygons), aggregated across all drill layers.
         self._drill_polys: list = []
 
         self._uf = _UnionFind()
-        # Final net_id per (layer_type, primitive_index)
+        # Final net_id per layer (after trace())
         self._net_ids: dict[LayerType, list[int]] = {}
+        # UF root -> dense net id, established during _assign_net_ids.
+        self._root_to_net: dict[int, int] = {}
+        # Spatial index per copper layer, kept for post-trace queries.
+        self._layer_indices: dict[LayerType, _LayerIndex] = {}
 
     def trace(self) -> None:
         self._build_shapes()
+        self._build_indices()
         self._merge_within_layers()
         self._merge_through_drills()
         self._assign_net_ids()
@@ -83,13 +99,54 @@ class NetTracer:
         """Return list of net_ids in primitive order, or None if not a copper layer."""
         return self._net_ids.get(layer.layer_type)
 
+    @property
+    def net_count(self) -> int:
+        return len(self._root_to_net)
+
+    def find_net_at(
+        self,
+        x: float,
+        y: float,
+        side_hint: Side | None = None,
+    ) -> int | None:
+        """Return the net_id of the copper region containing point (x, y) in mm.
+
+        When ``side_hint`` is given (Side.TOP or Side.BOTTOM), copper layers on
+        that side are checked first. Through-hole pads sit on all layers; for
+        those, every layer gives the same net so the hint is harmless. For
+        SMD-only pads, the hint avoids picking up an unrelated overlap on the
+        opposite side.
+        """
+        point = Point(x, y)
+
+        layer_order = self._layer_lookup_order(side_hint)
+        for layer_type in layer_order:
+            idx = self._layer_indices.get(layer_type)
+            if idx is None:
+                continue
+            for shape_idx in idx.tree.query(point):
+                if idx.shapes[shape_idx].contains(point):
+                    return self._uf_to_net(idx.uf_indices[shape_idx])
+        return None
+
+    def _layer_lookup_order(self, side_hint: Side | None) -> list[LayerType]:
+        all_layers = list(self._layer_indices.keys())
+        if side_hint is None:
+            return all_layers
+        preferred = [lt for lt in all_layers if LAYER_SIDE.get(lt) == side_hint]
+        rest = [lt for lt in all_layers if LAYER_SIDE.get(lt) != side_hint]
+        return preferred + rest
+
+    def _uf_to_net(self, uf_index: int) -> int | None:
+        if uf_index < 0:
+            return None
+        root = self._uf.find(uf_index)
+        return self._root_to_net.get(root)
+
     def _build_shapes(self) -> None:
         for bl in self._layers:
-            side, use = (
-                bl.layer_type.value
-                if isinstance(bl.layer_type.value, tuple)
-                else (None, None)
-            )
+            v = bl.layer_type.value
+            use = v[1] if isinstance(v, tuple) else None
             if use == "copper":
                 entries = self._build_layer(bl)
                 self._copper[bl.layer_type] = entries
@@ -122,34 +179,29 @@ class NetTracer:
                     continue
                 self._drill_polys.append(poly)
 
-    def _merge_within_layers(self) -> None:
+    def _build_indices(self) -> None:
         for layer_type, entries in self._copper.items():
             shapes = [e.polygon for e in entries if e.polygon is not None]
             uf_indices = [e.uf_index for e in entries if e.polygon is not None]
             if not shapes:
                 continue
-            tree = STRtree(shapes)
-            for i, shape in enumerate(shapes):
-                # query returns candidates whose envelopes overlap.
-                for j in tree.query(shape):
+            self._layer_indices[layer_type] = _LayerIndex(
+                tree=STRtree(shapes),
+                shapes=shapes,
+                uf_indices=uf_indices,
+            )
+
+    def _merge_within_layers(self) -> None:
+        for idx in self._layer_indices.values():
+            for i, shape in enumerate(idx.shapes):
+                for j in idx.tree.query(shape):
                     if j <= i:
                         continue
-                    if shape.intersects(shapes[j]):
-                        self._uf.union(uf_indices[i], uf_indices[j])
+                    if shape.intersects(idx.shapes[j]):
+                        self._uf.union(idx.uf_indices[i], idx.uf_indices[j])
 
     def _merge_through_drills(self) -> None:
-        if not self._drill_polys:
-            return
-
-        # Build a per-layer tree once.
-        layer_trees: list[tuple[STRtree, list, list[int]]] = []
-        for entries in self._copper.values():
-            shapes = [e.polygon for e in entries if e.polygon is not None]
-            uf_indices = [e.uf_index for e in entries if e.polygon is not None]
-            if shapes:
-                layer_trees.append((STRtree(shapes), shapes, uf_indices))
-
-        if len(layer_trees) < 2:
+        if not self._drill_polys or len(self._layer_indices) < 2:
             return
 
         for hole in self._drill_polys:
@@ -157,17 +209,15 @@ class NetTracer:
             # The within-layer merge already joined every other touching shape
             # on each layer, so one rep per layer is enough.
             reps: list[int] = []
-            for tree, shapes, uf_indices in layer_trees:
-                for idx in tree.query(hole):
-                    if hole.intersects(shapes[idx]):
-                        reps.append(uf_indices[idx])
+            for idx in self._layer_indices.values():
+                for shape_idx in idx.tree.query(hole):
+                    if hole.intersects(idx.shapes[shape_idx]):
+                        reps.append(idx.uf_indices[shape_idx])
                         break
             for i in range(1, len(reps)):
                 self._uf.union(reps[0], reps[i])
 
     def _assign_net_ids(self) -> None:
-        # Map UF root -> dense net id starting at 1.
-        root_to_net: dict[int, int] = {}
         next_net = 1
         for layer_type, entries in self._copper.items():
             ids: list[int] = []
@@ -176,11 +226,11 @@ class NetTracer:
                     ids.append(0)
                     continue
                 root = self._uf.find(entry.uf_index)
-                net = root_to_net.get(root)
+                net = self._root_to_net.get(root)
                 if net is None:
                     net = next_net
                     next_net += 1
-                    root_to_net[root] = net
+                    self._root_to_net[root] = net
                 ids.append(net)
             self._net_ids[layer_type] = ids
 

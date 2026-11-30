@@ -12,6 +12,7 @@ import cbor2
 
 from wgv.gerber.layers import BoardLayer
 from wgv.net import NetTracer
+from wgv.net.netlist import NetlistMatcher
 from wgv.render.extents import TileExtents
 from wgv.render.primitives_export import PrimitiveSerializer
 
@@ -28,6 +29,7 @@ def generate_site(
     zoom_min: int = 0,
     zoom_max: int = 6,
     placement_offset: tuple[float, float] = (0.0, 0.0),
+    netlist_file: Path | None = None,
 ) -> None:
     """Generate the complete static viewer site.
 
@@ -60,6 +62,11 @@ def generate_site(
     tracer = NetTracer(layers)
     tracer.trace()
 
+    matcher: NetlistMatcher | None = None
+    if netlist_file is not None:
+        matcher = NetlistMatcher(netlist_file)
+        matcher.match(tracer)
+
     serializer = PrimitiveSerializer()
     for bl in layers:
         layer_id = _layer_id(bl)
@@ -81,6 +88,7 @@ def generate_site(
         "world_size": extents.world_size_mm,
         "zoom_min": zoom_min,
         "zoom_max": zoom_max,
+        "has_netlist": matcher is not None,
         "layers": [
             {
                 "id": _layer_id(bl),
@@ -114,6 +122,34 @@ def generate_site(
         (data_dir / "components.json").write_text(json.dumps(transformed, indent=2))
     else:
         (data_dir / "components.json").write_text("[]")
+
+    # 5. Generate nets.json and pads.json from IPC-356 (when available).
+    if matcher is not None:
+        nets_data = {str(net_id): name for net_id, name in matcher.net_names.items()}
+        (data_dir / "nets.json").write_text(json.dumps(nets_data, indent=2))
+
+        pads_data = []
+        for pad in matcher.pads:
+            pads_data.append({
+                "ref": pad.ref,
+                "pin": pad.pin,
+                "net_id": pad.net_id,
+                "net_name": pad.net_name,
+                "x": pad.x - extents.origin_x,
+                "y": extents.origin_y_top - pad.y,  # flip Y to tile space
+                "w": pad.w,
+                "h": pad.h,
+                "rotation": pad.rotation,
+                "side": pad.side,
+                "is_via": pad.is_via,
+                "is_plated": pad.is_plated,
+                "hole_dia": pad.hole_dia,
+            })
+        (data_dir / "pads.json").write_text(json.dumps(pads_data, indent=2))
+        logger.info("Wrote %d nets, %d pads", len(nets_data), len(pads_data))
+    else:
+        (data_dir / "nets.json").write_text("{}")
+        (data_dir / "pads.json").write_text("[]")
 
     logger.info("Site generated at %s", output_dir)
 

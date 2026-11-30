@@ -13,6 +13,7 @@ from wgv.csv.merge import merge_bom_placement
 from wgv.csv.placement import PlacementEntry, parse_placement_csv
 from wgv.gerber.layers import BoardLayer, LayerType
 from wgv.gerber.parser import board_bounding_box, identify_layers, load_layer_stack
+from wgv.net.netlist import find_netlist
 from wgv.site.generator import generate_site
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,7 @@ class Board:
         gerber_path: Path,
         bom_csv: Path | None = None,
         placement_csv: Path | None = None,
+        netlist_file: Path | None = None,
     ) -> None:
         self._gerber_path = Path(gerber_path)
         self._bom_csv = Path(bom_csv) if bom_csv else None
@@ -51,6 +53,16 @@ class Board:
             self._bom = parse_bom_csv(self._bom_csv)
         if self._placement_csv:
             self._placement = parse_placement_csv(self._placement_csv)
+
+        # Resolve IPC-356 netlist: explicit override else auto-detect.
+        if netlist_file is not None:
+            self._netlist_file: Path | None = Path(netlist_file)
+        elif self._gerber_path.is_dir():
+            self._netlist_file = find_netlist(self._gerber_path)
+            if self._netlist_file:
+                logger.info("Auto-detected netlist: %s", self._netlist_file.name)
+        else:
+            self._netlist_file = None
 
     @property
     def name(self) -> str:
@@ -223,6 +235,7 @@ class Board:
             bounds=self._bounds,
             components=components,
             placement_offset=placement_offset,
+            netlist_file=self._netlist_file,
             output_dir=Path(output_dir),
             zoom_min=zoom_min,
             zoom_max=zoom_max,

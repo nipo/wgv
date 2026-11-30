@@ -27,6 +27,11 @@ def main() -> None:
 )
 @click.option("--bom", type=click.Path(exists=True), help="BOM CSV file.")
 @click.option("--placement", type=click.Path(exists=True), help="Placement CSV file.")
+@click.option(
+    "--netlist", type=click.Path(exists=True),
+    help="IPC-D-356 netlist file. Provides net names and pad/pin info. "
+         "Auto-detected in the gerber directory when not given.",
+)
 @click.option("--zoom-min", type=int, default=0, help="Minimum zoom level.")
 @click.option("--zoom-max", type=int, default=None, help="Maximum zoom level (default: auto, targeting 0.5 mil/pixel).")
 @click.option(
@@ -40,6 +45,7 @@ def generate(
     output_dir: str,
     bom: str | None,
     placement: str | None,
+    netlist: str | None,
     zoom_min: int,
     zoom_max: int,
     placement_offset: tuple[float, float] | None,
@@ -59,6 +65,7 @@ def generate(
         gerber_path=Path(gerber_path),
         bom_csv=Path(bom) if bom else None,
         placement_csv=Path(placement) if placement else None,
+        netlist_file=Path(netlist) if netlist else None,
     )
 
     log.info("Board: %s", board.name)

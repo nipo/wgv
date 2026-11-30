@@ -12,6 +12,13 @@ try {
     components = await fetch("data/components.json").then(r => r.json());
 } catch (e) { /* no components */ }
 
+let netNames = {};      // {"<net_id>": "name"}
+let pads = [];          // pads.json
+if (boardData.has_netlist) {
+    netNames = await fetch("data/nets.json").then(r => r.json()).catch(() => ({}));
+    pads = await fetch("data/pads.json").then(r => r.json()).catch(() => []);
+}
+
 // ============================================================
 // GerberRenderer — draws primitives onto a canvas 2D context
 // ============================================================
@@ -254,6 +261,10 @@ class Viewer {
         this._compMarkerRadius = 4; // screen px
         this._compHitRadius = 12;   // screen px
 
+        // Pads (from IPC-356)
+        this._pads = pads;
+        this._padsVisible = false;  // off by default — turn on from panel
+
         // Measurement tool
         this._measureStart = null;   // gerber coords
         this._measureEnd = null;
@@ -315,6 +326,11 @@ class Viewer {
         const gx = tx + this._originX;
         const gy = this._originYTop - ty;
         return [gx, gy];
+    }
+
+    /** Gerber coords from a pad's tile-space coords (no placement offset) */
+    padGerber(pad) {
+        return [pad.x + this._originX, this._originYTop - pad.y];
     }
 
     // --- Zoom setup ---
@@ -463,6 +479,7 @@ class Viewer {
     setComponentsVisible(v) { this._componentsVisible = v; this.render(); }
     setCompOffset(dx, dy) { this._compOffsetX = dx; this._compOffsetY = dy; this.render(); }
     setHighlight(ref) { this._highlightRef = ref; this.render(); }
+    setPadsVisible(v) { this._padsVisible = v; this.render(); }
 
     // --- Rendering ---
 
@@ -500,6 +517,11 @@ class Viewer {
         // Components
         if (this._componentsVisible && this._components.length > 0) {
             this._renderComponents(ctx, dpr);
+        }
+
+        // Pads (IPC-356 overlay)
+        if (this._padsVisible && this._pads.length > 0) {
+            this._renderPads(ctx, dpr);
         }
 
         // Measurement overlay
@@ -666,6 +688,98 @@ class Viewer {
         }
     }
 
+    _padVisibleOnSide(pad) {
+        // "both" pads (through-hole) show on either view.
+        if (pad.side === "both") return true;
+        const viewSide = this._flipped ? "bottom" : "top";
+        return pad.side === viewSide;
+    }
+
+    _renderPads(ctx, dpr) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        const selected = this._selectedNets;
+        const someSelected = selected.size > 0;
+
+        for (const pad of this._pads) {
+            if (!this._padVisibleOnSide(pad)) continue;
+
+            const [gx, gy] = this.padGerber(pad);
+            const [sx, sy] = this.gerberToScreen(gx, gy);
+            const cx = sx * dpr, cy = sy * dpr;
+
+            const k = this._transform.k * dpr;
+            // Pads with no useful size fall back to a screen-pixel marker.
+            const drawW = Math.max(4 * dpr, pad.w * k);
+            const drawH = Math.max(4 * dpr, pad.h * k);
+
+            const isSelected = someSelected && selected.has(pad.net_id);
+            const isFaded = someSelected && !isSelected;
+
+            ctx.save();
+            ctx.translate(cx, cy);
+            // Pad rotation is degrees CCW in gerber space; screen Y is flipped
+            // so screen rotation negates. Flip also mirrors X.
+            const rotDeg = pad.rotation || 0;
+            const rotSign = this._flipped ? 1 : -1;
+            ctx.rotate(rotSign * rotDeg * Math.PI / 180);
+
+            if (pad.is_via) {
+                ctx.fillStyle = isSelected ? "rgba(255,200,40,0.9)"
+                              : isFaded   ? "rgba(150,150,150,0.25)"
+                                          : "rgba(200,200,80,0.6)";
+                ctx.beginPath();
+                ctx.arc(0, 0, Math.max(3 * dpr, (pad.hole_dia / 2) * k), 0, 2 * Math.PI);
+                ctx.fill();
+            } else {
+                ctx.fillStyle = isSelected ? "rgba(255,200,40,0.35)"
+                              : isFaded   ? "rgba(150,150,150,0.10)"
+                                          : "rgba(180,180,255,0.18)";
+                ctx.strokeStyle = isSelected ? "rgba(255,200,40,0.95)"
+                                : isFaded    ? "rgba(150,150,150,0.30)"
+                                             : "rgba(180,180,255,0.6)";
+                ctx.lineWidth = (isSelected ? 1.5 : 1) * dpr;
+                ctx.fillRect(-drawW / 2, -drawH / 2, drawW, drawH);
+                ctx.strokeRect(-drawW / 2, -drawH / 2, drawW, drawH);
+            }
+            ctx.restore();
+        }
+    }
+
+    /** Find the topmost pad whose hit-box contains the screen point. */
+    _findPadAt(sx, sy) {
+        if (!this._padsVisible) return null;
+        let best = null;
+        let bestArea = Infinity;
+        const k = this._transform.k;
+
+        for (const pad of this._pads) {
+            if (!this._padVisibleOnSide(pad)) continue;
+            const [gx, gy] = this.padGerber(pad);
+            const [pcx, pcy] = this.gerberToScreen(gx, gy);
+
+            // Transform click into pad-local space.
+            let dx = sx - pcx, dy = sy - pcy;
+            const rotDeg = pad.rotation || 0;
+            const rotSign = this._flipped ? 1 : -1;
+            const a = -rotSign * rotDeg * Math.PI / 180;
+            const c = Math.cos(a), s = Math.sin(a);
+            const lx = dx * c - dy * s;
+            const ly = dx * s + dy * c;
+
+            // 4 screen px slop for tiny pads.
+            const halfW = Math.max(4, pad.w * k / 2) / 2 + 2;
+            const halfH = Math.max(4, pad.h * k / 2) / 2 + 2;
+            if (Math.abs(lx) > halfW || Math.abs(ly) > halfH) continue;
+
+            const area = (pad.w || 1) * (pad.h || 1);
+            if (area < bestArea) {
+                bestArea = area;
+                best = pad;
+            }
+        }
+        return best;
+    }
+
     _renderBoardOutline(ctx, dpr) {
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         const [x1, y1] = this.gerberToScreen(this._boardMinX, this._boardMinY);
@@ -780,6 +894,11 @@ class Viewer {
                 this._boxZoomMoved = false;
                 return;
             }
+            const pad = this._findPadAt(e.offsetX, e.offsetY);
+            if (pad && pad.net_id != null) {
+                this.toggleNet(pad.net_id);
+                return;
+            }
             const net = this.netAt(e.offsetX, e.offsetY);
             if (net !== null) this.toggleNet(net);
             return;
@@ -788,7 +907,7 @@ class Viewer {
         const comp = this._findComponentAt(e.offsetX, e.offsetY);
         if (comp) {
             this._highlightRef = comp.ref;
-            this._showPopup(comp, e.offsetX, e.offsetY);
+            this._showPopup(this._compPopupHtml(comp), e.offsetX, e.offsetY);
             this.render();
             return;
         }
@@ -796,7 +915,16 @@ class Viewer {
         this._highlightRef = null;
         this._hidePopup();
 
-        // No component under click — try net selection (replace mode).
+        // Pad hits take priority over generic net hit because pads carry
+        // a name + ref we can show.
+        const pad = this._findPadAt(e.offsetX, e.offsetY);
+        if (pad && pad.net_id != null) {
+            this.selectOnlyNet(pad.net_id);
+            this._showPopup(this._padPopupHtml(pad), e.offsetX, e.offsetY);
+            return;
+        }
+
+        // No pad — fall back to direct copper hit-test.
         const net = this.netAt(e.offsetX, e.offsetY);
         if (net !== null) {
             this.selectOnlyNet(net);
@@ -806,6 +934,25 @@ class Viewer {
         // Empty click: clear net selection.
         this.clearSelectedNets();
         this.render();
+    }
+
+    _compPopupHtml(comp) {
+        return `<b>${comp.ref}</b><br>` +
+            (comp.value ? `Value: ${comp.value}<br>` : "") +
+            (comp.footprint ? `Footprint: ${comp.footprint}<br>` : "") +
+            (comp.side ? `Side: ${comp.side}` : "");
+    }
+
+    _padPopupHtml(pad) {
+        const parts = [];
+        if (pad.ref) {
+            parts.push(`<b>${pad.ref}${pad.pin ? "." + pad.pin : ""}</b>`);
+        } else if (pad.is_via) {
+            parts.push(`<b>via</b>`);
+        }
+        if (pad.net_name) parts.push(`Net: ${pad.net_name}`);
+        else if (pad.net_id != null) parts.push(`Net: #${pad.net_id}`);
+        return parts.join("<br>");
     }
 
     _onRightClick(e) {
@@ -980,13 +1127,9 @@ class Viewer {
         return best;
     }
 
-    _showPopup(comp, sx, sy) {
+    _showPopup(html, sx, sy) {
         const el = this._popupEl;
-        el.innerHTML =
-            `<b>${comp.ref}</b><br>` +
-            (comp.value ? `Value: ${comp.value}<br>` : "") +
-            (comp.footprint ? `Footprint: ${comp.footprint}<br>` : "") +
-            (comp.side ? `Side: ${comp.side}` : "");
+        el.innerHTML = html;
         el.style.left = (sx + 12) + "px";
         el.style.top = (sy - 12) + "px";
         el.style.display = "block";
@@ -1012,6 +1155,29 @@ for (const layerDef of boardData.layers) {
 
 // --- Layer control panel (components first, then layers top-to-bottom) ---
 const layerList = document.getElementById("layer-list");
+
+// Pads pseudo-layer (only if netlist provided pads)
+if (pads.length > 0) {
+    const div = document.createElement("div");
+    div.className = "layer-item";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.id = "layer-cb-pads";
+    cb.checked = false;
+    cb.addEventListener("change", function() {
+        viewer.setPadsVisible(this.checked);
+    });
+    const swatch = document.createElement("span");
+    swatch.className = "layer-swatch";
+    swatch.style.background = "rgba(180,180,255,0.6)";
+    const name = document.createElement("span");
+    name.className = "layer-name";
+    name.textContent = "Pads";
+    div.appendChild(cb);
+    div.appendChild(swatch);
+    div.appendChild(name);
+    layerList.appendChild(div);
+}
 
 // Components pseudo-layer at the top
 {
@@ -1104,12 +1270,12 @@ searchInput.addEventListener("input", function() {
     searchResults.innerHTML = "";
     if (!query) return;
 
-    const matches = components.filter(c =>
+    const compMatches = components.filter(c =>
         c.ref.toLowerCase().includes(query) ||
         (c.value && c.value.toLowerCase().includes(query))
-    ).slice(0, 20);
+    ).slice(0, 15);
 
-    for (const comp of matches) {
+    for (const comp of compMatches) {
         const div = document.createElement("div");
         div.className = "search-result";
         div.innerHTML = `<span class="ref">${comp.ref}</span>` +
@@ -1117,7 +1283,50 @@ searchInput.addEventListener("input", function() {
         div.addEventListener("click", () => focusComponent(comp.ref));
         searchResults.appendChild(div);
     }
+
+    // Net name matches
+    const netMatches = Object.entries(netNames)
+        .filter(([_id, name]) => name.toLowerCase().includes(query))
+        .slice(0, 10);
+
+    for (const [id, name] of netMatches) {
+        const div = document.createElement("div");
+        div.className = "search-result";
+        div.innerHTML = `<span class="net-tag">net</span><span class="ref">${name}</span>`;
+        div.addEventListener("click", () => {
+            viewer.selectOnlyNet(parseInt(id, 10));
+            searchInput.value = "";
+            searchResults.innerHTML = "";
+        });
+        searchResults.appendChild(div);
+    }
+
+    // Pad ref-pin matches ("U1.3", "R5", "1" partials all work)
+    const padMatches = pads.filter(p => {
+        if (!p.ref) return false;
+        const label = p.pin ? `${p.ref}.${p.pin}` : p.ref;
+        return label.toLowerCase().includes(query);
+    }).slice(0, 10);
+
+    for (const pad of padMatches) {
+        const label = pad.pin ? `${pad.ref}.${pad.pin}` : pad.ref;
+        const div = document.createElement("div");
+        div.className = "search-result";
+        div.innerHTML = `<span class="pad-tag">pad</span><span class="ref">${label}</span>` +
+            (pad.net_name ? `<span class="value">${pad.net_name}</span>` : "");
+        div.addEventListener("click", () => focusPad(pad));
+        searchResults.appendChild(div);
+    }
 });
+
+function focusPad(pad) {
+    if (pad.net_id != null) viewer.selectOnlyNet(pad.net_id);
+    const [gx, gy] = viewer.padGerber(pad);
+    const maxK = 256 * Math.pow(2, boardData.zoom_max) / boardData.world_size;
+    viewer.zoomTo(gx, gy, maxK);
+    searchInput.value = "";
+    searchResults.innerHTML = "";
+}
 
 searchInput.addEventListener("keydown", function(e) {
     if (e.key === "Enter") {
@@ -1149,6 +1358,11 @@ const netsStatus = document.getElementById("nets-status");
 const netsSolo = document.getElementById("nets-solo");
 const netsClear = document.getElementById("nets-clear");
 
+function netLabel(id) {
+    const name = netNames[id];
+    return name ? `${name} (#${id})` : `#${id}`;
+}
+
 function refreshNetsUi() {
     const n = viewer.selectedNets.size;
     if (n === 0) {
@@ -1156,10 +1370,12 @@ function refreshNetsUi() {
         netsClear.disabled = true;
     } else if (n === 1) {
         const [only] = viewer.selectedNets;
-        netsStatus.textContent = `1 net selected (#${only}).`;
+        netsStatus.textContent = `Selected: ${netLabel(only)}`;
         netsClear.disabled = false;
     } else {
-        netsStatus.textContent = `${n} nets selected.`;
+        const labels = [...viewer.selectedNets].slice(0, 4).map(netLabel);
+        const more = viewer.selectedNets.size > 4 ? `, +${viewer.selectedNets.size - 4} more` : "";
+        netsStatus.textContent = `${n} nets: ${labels.join(", ")}${more}`;
         netsClear.disabled = false;
     }
 }

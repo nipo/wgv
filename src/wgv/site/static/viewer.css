@@ -190,6 +190,21 @@ html, body {
     margin-left: 6px;
 }
 
+.search-result .net-tag,
+.search-result .pad-tag {
+    display: inline-block;
+    color: #fff;
+    font-size: 10px;
+    text-transform: uppercase;
+    border-radius: 2px;
+    padding: 1px 4px;
+    margin-right: 6px;
+    vertical-align: middle;
+}
+
+.search-result .net-tag { background: #4a7ab5; }
+.search-result .pad-tag { background: #8b6db8; }
+
 /* --- Panel toggle --- */
 #panel-toggle {
     position: absolute;
